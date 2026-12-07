@@ -70,7 +70,7 @@
   解包发行版（Dissonance/AfterDark 这类）且脚本可读。
 - **学习流程**：按渠道清单检索 → 优先找能读源码的（发行版脚本 > 帖内代码 > 二手描述）
   → 提取可验证事实 → 标注「源码核实/作者原话/玩家实测」→ 写入本台账 +
-  需要的 references → 挂 SKILL.md 索引 → 更新 CHANGELOG → 跑 `scripts/tests` 回归。
+  需要的 references → 挂 SKILL.md 索引 → 更新 CHANGELOG（本机留档，不入 git）→ 跑 `scripts/tests` 回归。
 - **验证纪律**：能读源码的不引二手；引用附来源 URL；入库日期必填；玩家实测类结论
   写「多人复现」而非「普遍现象」。
 - **定期复查**：每次 Ren'Py 8.x 发布后，抽查本台账与 renpy_gotchas.md 是否仍成立

@@ -98,9 +98,11 @@ class TestRegistrySelfConsistency(unittest.TestCase):
                                                  for m in getattr(REG, g)}}
         ungrouped = [n for n in REG.TOOL_SCRIPTS if n not in grouped]
         self.assertEqual(
-            sorted(ungrouped), sorted(["lint", "namebox", "linear", "urm"]),
+            sorted(ungrouped),
+            sorted(["lint", "namebox", "linear", "urm", "analyze"]),
             "「其他」段的成员变了：这些是既不属于 all 也不属于写入类的工具"
-            "（lint 调 SDK、namebox/urm 需显式指定、linear 是独立模式）。"
+            "（lint 调 SDK、namebox/urm 需显式指定、linear 是独立模式、"
+            "analyze 是信息性结构报告）。"
             "polish 于 2026-10-11 归入 POLISH_GROUP（润色编排，需 --pool 等"
             "专属参数，不能进 all）",
         )
@@ -141,10 +143,11 @@ class TestCheckerRegistryMetadata(unittest.TestCase):
         self.assertEqual(
             sorted(need),
             sorted(["charname", "integrity", "duplicate", "untranslated",
-                    "tlcheck", "fmtlint", "tlcoverage"]),
+                    "tlcheck", "fmtlint", "tlcoverage", "termlock"]),
             "requires_tl 集合变了。button 已从名单移出（实测不依赖 tl 目录，"
             "见 test_button_checker_does_not_require_tl）；fmtlint 于 2026-10-11 "
-            "加入（实测无 tl 目录时输出与有 tl 时不同）；tlcoverage 于 2026-10-25 "
+            "加入（实测无 tl 目录时输出与有 tl 时不同）；termlock 于 2026-12-07 "
+                    "加入（缺 tl 直接退出 2，与有 tl 时输出不同）；tlcoverage 于 2026-10-25 "
             "加入（语义上就是对照 tl 目录，无 tl 时直接报错退出 2）。同步本条与 "
             "test_only_untranslated_takes_tl_dir",
         )

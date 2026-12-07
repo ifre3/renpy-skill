@@ -149,6 +149,41 @@ class TestSayEntries(unittest.TestCase):
             for child in tl.glob("*"):
                 child.unlink()
             tl.rmdir()
+    def test_subdir_rpy_recursed_with_relative_path(self):
+        """2026-11-30 AfterDark 实测：子目录（如 ``Girls Scripts/``）必须递归抽取，
+        ``file`` 锚点为 tl 相对路径（``/`` 分隔），与 ``apply`` 的
+        ``safe_project_path`` 解析口径一致；旧 ``glob("*.rpy")`` 漏掉整棵子树。"""
+        tl = _TEMP_TL
+        sub = tl / "Girls Scripts"
+        try:
+            tl.mkdir()
+            sub.mkdir()
+            (tl / "root.rpy").write_text(
+                'translate schinese:\n'
+                '    # e "Root."\n'
+                '    e "根。"\n',
+                encoding="utf-8",
+            )
+            (sub / "girl.rpy").write_text(
+                'translate schinese june_intro_1:\n'
+                '    # j "Hi."\n'
+                '    j "嗨。"\n',
+                encoding="utf-8",
+            )
+            entries = list(iter_say_entries(tl))
+            self.assertEqual(len(entries), 2)
+            files = {e["file"]: e for e in entries}
+            self.assertIn("root.rpy", files)
+            self.assertIn("Girls Scripts/girl.rpy", files)
+            self.assertEqual(files["Girls Scripts/girl.rpy"]["trans"], "嗨。")
+        finally:
+            for child in tl.rglob("*"):
+                if child.is_file():
+                    child.unlink()
+            for d in sorted(tl.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+                if d.is_dir():
+                    d.rmdir()
+            tl.rmdir()
 
 
 _TEMP_TL = Path(os.environ.get("TEMP", "/tmp")) / "_say_parse_contract_tl"

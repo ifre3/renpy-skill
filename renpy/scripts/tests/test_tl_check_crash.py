@@ -27,6 +27,7 @@ lint 确认：
     python -m unittest test_tl_check_crash -v
 """
 
+import argparse
 import json
 import os
 import sys
@@ -61,7 +62,10 @@ class TestBarePercent(unittest.TestCase):
     # Dissonance 真实六例（原文 %% → 译文 %）
     REAL = [
         ("Or at least I'm 99%% certain I'm not.", "或者说，我九十九%确定自己不是。"),
-        ("those odds will likely never be at 0%% completely", "可能性可能永远也不会降到0%，但"),
+        (
+            "those odds will likely never be at 0%% completely",
+            "可能性可能永远也不会降到0%，但",
+        ),
         ("it's not like my accuracy is 100%% when", "准确率也不是100%的"),
         ("she's puttin' in 100%% in times like this", "她都付出了100%的努力"),
         ("I'm like 90%% sure she'd accept it", "我大概90%确定她会接受"),
@@ -108,12 +112,15 @@ class TestPseudoInterpolation(unittest.TestCase):
 
     REAL = [
         # (原文, 译文) —— 5 处真实损伤的代表 3 例
-        ("I suppose that's an option I have, but since this is Suzu...",
-         "[嗯]这确实是我能想到的一个办法，不过既然我们说的是苏苏……"),
-        ("What do you-{w} Oh. {w}Ohhhhh.....",
-         "什么啊——噢。[哦]啊啊啊……"),
-        ("{i}Yoshie's bond has deepened to [yoshie_bond]!{/i}",
-         "{i}Yoshie和[你]的羁绊加深到了[yoshie_bond]！{/i}"),
+        (
+            "I suppose that's an option I have, but since this is Suzu...",
+            "[嗯]这确实是我能想到的一个办法，不过既然我们说的是苏苏……",
+        ),
+        ("What do you-{w} Oh. {w}Ohhhhh.....", "什么啊——噢。[哦]啊啊啊……"),
+        (
+            "{i}Yoshie's bond has deepened to [yoshie_bond]!{/i}",
+            "{i}Yoshie和[你]的羁绊加深到了[yoshie_bond]！{/i}",
+        ),
     ]
 
     def test_real_cases_all_crash(self):
@@ -142,8 +149,9 @@ class TestPseudoInterpolation(unittest.TestCase):
         ]:
             with self.subTest(name=name):
                 _crashed, kinds = _run(old, new)
-                self.assertNotIn("伪插值[非ASCII]", kinds,
-                                 msg=f"误报合法插值 {name}: {kinds}")
+                self.assertNotIn(
+                    "伪插值[非ASCII]", kinds, msg=f"误报合法插值 {name}: {kinds}"
+                )
 
 
 class TestFileRewriteKeepsEncoding(unittest.TestCase):
@@ -167,18 +175,19 @@ class TestFileRewriteKeepsEncoding(unittest.TestCase):
                 with self.subTest(bom=bom, crlf=crlf):
                     # 一行能被 --fix 改动的译文：花括号内带空格的标签
                     p = self._write(
-                        'translate schinese x_1:\n\n'
+                        "translate schinese x_1:\n\n"
                         '    # "{i}Hi{/i}"\n'
                         '    "{ i }你好{/i}"\n',
-                        bom, crlf,
+                        bom,
+                        crlf,
                     )
                     issues, untr = [], []
                     T.check_file(p, issues, untr, do_fix=True, label="a.rpy")
                     raw = p.read_bytes()
-                    self.assertEqual(raw.startswith(b"\xef\xbb\xbf"), bom,
-                                     msg="BOM 被改写")
-                    self.assertEqual(b"\r\n" in raw, crlf,
-                                     msg="行尾被改写")
+                    self.assertEqual(
+                        raw.startswith(b"\xef\xbb\xbf"), bom, msg="BOM 被改写"
+                    )
+                    self.assertEqual(b"\r\n" in raw, crlf, msg="行尾被改写")
 
 
 def _write_min_xlsx(path, rows):
@@ -190,10 +199,12 @@ def _write_min_xlsx(path, rows):
             if cell not in index:
                 index[cell] = len(shared)
                 shared.append(cell)
-    sst = ('<?xml version="1.0" encoding="UTF-8"?>'
-           f'<sst xmlns="{ns}">'
-           + "".join(f"<si><t>{c}</t></si>" for c in shared)
-           + "</sst>")
+    sst = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<sst xmlns="{ns}">'
+        + "".join(f"<si><t>{c}</t></si>" for c in shared)
+        + "</sst>"
+    )
     body = []
     for r, row in enumerate(rows, 1):
         cells = "".join(
@@ -201,9 +212,12 @@ def _write_min_xlsx(path, rows):
             for i, c in enumerate(row)
         )
         body.append(f'<row r="{r}">{cells}</row>')
-    sheet = ('<?xml version="1.0" encoding="UTF-8"?>'
-             f'<worksheet xmlns="{ns}"><sheetData>'
-             + "".join(body) + "</sheetData></worksheet>")
+    sheet = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<worksheet xmlns="{ns}"><sheetData>'
+        + "".join(body)
+        + "</sheetData></worksheet>"
+    )
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("xl/sharedStrings.xml", sst)
         z.writestr("xl/worksheets/sheet1.xml", sheet)
@@ -218,7 +232,8 @@ class TestGlossaryConsistency(unittest.TestCase):
         if suffix == ".jsonl":
             p.write_text(
                 "\n".join(json.dumps(r, ensure_ascii=False) for r in data),
-                encoding="utf-8")
+                encoding="utf-8",
+            )
         else:
             p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         return T.load_glossary_terms(str(p))
@@ -242,7 +257,9 @@ class TestGlossaryConsistency(unittest.TestCase):
     def test_whole_word_boundary(self):
         """术语 Ann 不能命中原文里的 Announce——整词边界是必需的。"""
         terms = self._terms([{"src": "Ann", "dst": "安"}])
-        issues = self._kinds("Announce the plan to everyone.", "向大家宣布计划。", terms)
+        issues = self._kinds(
+            "Announce the plan to everyone.", "向大家宣布计划。", terms
+        )
         self.assertNotIn("术语未落实", {k for _, _lv, k, _ in issues})
 
     def test_case_insensitive(self):
@@ -265,12 +282,18 @@ class TestGlossaryConsistency(unittest.TestCase):
         """AiNiee 三栏 xlsx（原文|译文|备注）：零依赖读取，表头不当词条。"""
         d = tempfile.mkdtemp()
         p = Path(d) / "术语表.xlsx"
-        _write_min_xlsx(p, [["原文", "译文", "备注"],
-                            ["Eileen", "艾琳", ""],
-                            ["Suzu", "苏苏", "简称"]])
+        _write_min_xlsx(
+            p,
+            [
+                ["原文", "译文", "备注"],
+                ["Eileen", "艾琳", ""],
+                ["Suzu", "苏苏", "简称"],
+            ],
+        )
         terms = T.load_glossary_terms(str(p))
-        self.assertEqual([(s, dst) for s, dst, _ in terms],
-                         [("Eileen", "艾琳"), ("Suzu", "苏苏")])
+        self.assertEqual(
+            [(s, dst) for s, dst, _ in terms], [("Eileen", "艾琳"), ("Suzu", "苏苏")]
+        )
 
     def test_missing_glossary_file_is_fail_closed(self):
         """显式点名的输入读不到就报错退出，不能静默变绿。"""
@@ -284,13 +307,196 @@ class TestGlossaryConsistency(unittest.TestCase):
         tl.mkdir(parents=True)
         (tl / "a.rpy").write_text(
             'translate schinese a_1:\n\n    # "Eileen smiled."\n    "她笑了笑。"\n',
-            encoding="utf-8")
+            encoding="utf-8",
+        )
         g = Path(d) / "g.jsonl"
-        g.write_text(json.dumps({"src": "Eileen", "dst": "艾琳"}, ensure_ascii=False),
-                     encoding="utf-8")
+        g.write_text(
+            json.dumps({"src": "Eileen", "dst": "艾琳"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
         with self.assertRaises(SystemExit) as cm:
-            _main([str(Path(d) / "game"), "--lang", "schinese",
-                   "--glossary", str(g)])
+            _main([str(Path(d) / "game"), "--lang", "schinese", "--glossary", str(g)])
+        self.assertEqual(cm.exception.code, 1)
+
+
+class TestGlossaryKeepDirective(unittest.TestCase):
+    """「保留原文」类词条：判据是译文须保留 src 原样（2026-11-08）。
+
+    这一条是「术语表写保留原文、译文却出现中文译名」唯一能被抓到的路径。
+    真实来源：AfterDark 0.26 术语表 45 条人名全部写「保留原文」，而译文里
+    Autumn 有 42 行译成了「秋天」。
+    """
+
+    def _terms(self, data, **kw):
+        return T.load_glossary_terms(
+            self._write(json.dumps(data, ensure_ascii=False), ".json"), **kw
+        )
+
+    @staticmethod
+    def _write(text, suffix):
+        p = Path(tempfile.mkdtemp()) / ("g" + suffix)
+        p.write_text(text, encoding="utf-8")
+        return str(p)
+
+    def _issues(self, old, new, terms):
+        issues = []
+        T.compare(old, new, "t:1", issues, terms=terms)
+        return issues
+
+    def test_keep_directive_flags_translated_name(self):
+        terms = self._terms([{"src": "Autumn", "dst": "保留原文"}])
+        issues = self._issues("Autumn, are you okay?", "秋天，你还好吗？", terms)
+        self.assertIn("术语未落实", {k for _, _lv, k, _ in issues})
+
+    def test_keep_directive_clean_when_name_preserved(self):
+        terms = self._terms([{"src": "Autumn", "dst": "保留原文"}])
+        issues = self._issues("Autumn, are you okay?", "Autumn，你还好吗？", terms)
+        self.assertNotIn("术语未落实", {k for _, _lv, k, _ in issues})
+
+    def test_keep_directive_is_case_insensitive(self):
+        terms = self._terms([{"src": "Autumn", "dst": "keep original"}])
+        issues = self._issues("Autumn is here.", "AUTUMN 来了。", terms)
+        self.assertNotIn("术语未落实", {k for _, _lv, k, _ in issues})
+
+    def test_truncated_form_is_caught(self):
+        """`{cps}` 文字动画把名字切成半截：`...Autu-{w=0.1}`。"""
+        terms = self._terms([{"src": "Autumn", "dst": "保留原文"}])
+        issues = self._issues(
+            '"{cps=*5}...Autu-{w=0.1}{nw}{/cps}"',
+            '"{cps=*5}...秋天-{w=0.1}{nw}{/cps}"',
+            terms,
+        )
+        self.assertIn("术语未落实", {k for _, _lv, k, _ in issues})
+
+    def test_shorter_word_is_not_a_truncated_form(self):
+        """实测教训：`skate park.` 不是 `Parker` 的截断形（曾误报 59 处）。"""
+        terms = self._terms([{"src": "Parker", "dst": "保留原文"}])
+        issues = self._issues("I enter the skate park.", "我走进滑板公园。", terms)
+        self.assertNotIn("术语未落实", {k for _, _lv, k, _ in issues})
+
+    def test_symbol_only_term_dropped(self):
+        """ "???" 这类符号词条没有可核对的译名，收了只会报无法处理的噪音。"""
+        self.assertEqual(self._terms([{"src": "???", "dst": "保留原文"}]), [])
+
+
+class TestGlossaryAllowlist(unittest.TestCase):
+    """免检白名单：拟声词 / 刻意保留项不该反复报警。"""
+
+    @staticmethod
+    def _write(text, name):
+        p = Path(tempfile.mkdtemp()) / name
+        p.write_text(text, encoding="utf-8")
+        return str(p)
+
+    def test_json_array(self):
+        p = self._write('["BZZZT", "TATSUMI"]', "allow.json")
+        self.assertEqual(T.load_glossary_allowlist(p), {"BZZZT", "TATSUMI"})
+
+    def test_json_object_with_src_key(self):
+        p = self._write('{"src": ["BZZZT"]}', "allow.json")
+        self.assertEqual(T.load_glossary_allowlist(p), {"BZZZT"})
+
+    def test_txt_one_per_line(self):
+        p = self._write("# 注释\nBZZZT\n\nTATSUMI\n", "allow.txt")
+        self.assertEqual(T.load_glossary_allowlist(p), {"BZZZT", "TATSUMI"})
+
+    def test_missing_allowlist_is_empty(self):
+        self.assertEqual(T.load_glossary_allowlist("/nonexistent/x.json"), set())
+
+    def test_allowlist_filters_terms(self):
+        d = tempfile.mkdtemp()
+        gp = Path(d) / "g.json"
+        gp.write_text(
+            json.dumps(
+                [{"src": "BZZZT", "dst": "滋滋"}, {"src": "Eileen", "dst": "艾琳"}]
+            ),
+            encoding="utf-8",
+        )
+        terms = T.load_glossary_terms(str(gp), allow={"BZZZT"})
+        self.assertEqual([s for s, _d, _m in terms], ["Eileen"])
+
+
+class TestGlossaryAutoDetect(unittest.TestCase):
+    """术语表自动启用：项目里有术语表就校验，不必再传 --glossary。"""
+
+    @staticmethod
+    def _args(glossary=None, no_glossary=False):
+        return argparse.Namespace(glossary=glossary, no_glossary=no_glossary)
+
+    def test_detects_glossary_json_in_project_root(self):
+        d = Path(tempfile.mkdtemp())
+        (d / "glossary.json").write_text("{}", encoding="utf-8")
+        path, auto, note = T.resolve_glossary(self._args(), d, d / "game")
+        self.assertEqual(path, d / "glossary.json")
+        self.assertTrue(auto)
+        self.assertIsNone(note)
+
+    def test_detects_chinese_named_xlsx_glossary(self):
+        d = Path(tempfile.mkdtemp())
+        (d / "AfterDark_0.26_术语表.xlsx").write_bytes(b"x")
+        path, auto, _ = T.resolve_glossary(self._args(), d, d / "game")
+        self.assertEqual(path.name, "AfterDark_0.26_术语表.xlsx")
+        self.assertTrue(auto)
+
+    def test_absent_glossary_returns_none(self):
+        d = Path(tempfile.mkdtemp())
+        self.assertEqual(
+            T.resolve_glossary(self._args(), d, d / "game"), (None, False, None)
+        )
+
+    def test_no_glossary_emits_hint(self):
+        d = Path(tempfile.mkdtemp())
+        (d / "术语表.xlsx").write_bytes(b"x")
+        path, auto, note = T.resolve_glossary(
+            self._args(no_glossary=True), d, d / "game"
+        )
+        self.assertIsNone(path)
+        self.assertFalse(auto)
+        self.assertIn("检测到术语表但未校验", note)
+
+    def test_explicit_and_no_glossary_conflict(self):
+        with self.assertRaises(SystemExit) as cm:
+            T.resolve_glossary(
+                self._args(glossary="x.json", no_glossary=True),
+                Path(tempfile.mkdtemp()),
+                None,
+            )
+        self.assertEqual(cm.exception.code, 2)
+
+    def test_explicit_wins_over_probe(self):
+        d = Path(tempfile.mkdtemp())
+        (d / "术语表.xlsx").write_bytes(b"x")
+        other = Path(tempfile.mkdtemp()) / "mine.json"
+        other.write_text("{}", encoding="utf-8")
+        path, auto, _ = T.resolve_glossary(
+            self._args(glossary=str(other)), d, d / "game"
+        )
+        self.assertEqual(path, other)
+        self.assertFalse(auto)
+
+    def test_auto_probe_is_lenient_on_broken_file(self):
+        """自动探测到的坏术语表只警告，不能把整个 all 拖垮。"""
+        p = Path(tempfile.mkdtemp()) / "glossary.json"
+        p.write_text("{not json", encoding="utf-8")
+        self.assertEqual(T.load_glossary_terms(str(p), strict=False), [])
+        with self.assertRaises(SystemExit):
+            T.load_glossary_terms(str(p))
+
+    def test_cli_auto_enables_and_flags_untranslated_name(self):
+        """端到端：不传 --glossary，项目根的术语表也要生效并报出术语级。"""
+        d = Path(tempfile.mkdtemp())
+        tl = d / "game" / "tl" / "schinese"
+        tl.mkdir(parents=True)
+        (tl / "a.rpy").write_text(
+            'translate schinese a_1:\n\n    # "Autumn smiled."\n    "秋天笑了。"\n',
+            encoding="utf-8",
+        )
+        (d / "glossary.jsonl").write_text(
+            json.dumps({"src": "Autumn", "dst": "保留原文"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        with self.assertRaises(SystemExit) as cm:
+            _main([str(d / "game"), "--lang", "schinese"])
         self.assertEqual(cm.exception.code, 1)
 
 
@@ -301,8 +507,10 @@ class TestLanguageRatio(unittest.TestCase):
     EN = "She smiled and said nothing at all."
 
     def _rows(self, n_zh, n_en, prefix="a.rpy"):
-        return [(f"{prefix}:{i}", self.ZH if i <= n_zh else self.EN)
-                for i in range(1, n_zh + n_en + 1)]
+        return [
+            (f"{prefix}:{i}", self.ZH if i <= n_zh else self.EN)
+            for i in range(1, n_zh + n_en + 1)
+        ]
 
     def test_english_block_under_chinese_target_is_reported(self):
         issues = T.lang_ratio_issues(self._rows(0, 6), "zh", 0.75)
@@ -338,6 +546,199 @@ class TestLanguageRatio(unittest.TestCase):
         self.assertEqual(T.target_lang_family("japanese"), "ja")
         self.assertEqual(T.target_lang_family("english"), "latin")
         self.assertIsNone(T.target_lang_family("russian"))
+
+
+class TestStaleDrift(unittest.TestCase):
+    """--stale 源文漂移：Ren'Py 以原文摘要作块 ID，源文一改旧译文即成孤儿。
+
+    这是 tl 目录内部检查共同的盲区：untranslated 只看 new 是否为空/等于 old，
+    tlcoverage 只看 tl 文件在不在——而源文改动后，旧块自洽、新骨架为空，
+    两者都报绿。判据只做「原句在 game/ 源码里还存不存在」的成员判定。
+    """
+
+    SOURCE = 'label start:\n    e "A completely different line of text"\n'
+    TL_BODY = (
+        'translate schinese start_abc:\n\n'
+        '    # e "The original line that no longer exists"\n'
+        '    e "这句的原文早就改了。"\n'
+    )
+
+    def _project(self, source=SOURCE, tl_body=TL_BODY):
+        d = Path(tempfile.mkdtemp())
+        game = d / "game"
+        (game / "tl" / "schinese").mkdir(parents=True)
+        (game / "script.rpy").write_text(source, encoding="utf-8")
+        (game / "tl" / "schinese" / "a.rpy").write_text(tl_body, encoding="utf-8")
+        return d
+
+    def test_collect_reads_source_and_excludes_tl(self):
+        d = self._project()
+        sources = T.collect_source_literals(d / "game")
+        self.assertIn("A completely different line of text", sources)
+        # tl/ 自身的原句注释不能进集合，否则孤儿块会自我命中
+        self.assertNotIn("The original line that no longer exists", sources)
+
+    def test_whitespace_is_folded(self):
+        d = self._project(
+            source='label start:\n    e "Hello   there my   friend."\n',
+            tl_body='translate schinese start_abc:\n\n'
+            '    # e "Hello there my friend."\n'
+            '    e "你好，朋友。"\n',
+        )
+        sources = T.collect_source_literals(d / "game")
+        rows = [("a.rpy:4", "Hello  there my friend.")]
+        self.assertEqual(T.stale_issues(rows, sources), [])
+
+    def test_gone_source_is_reported(self):
+        d = self._project()
+        sources = T.collect_source_literals(d / "game")
+        rows = [("a.rpy:4", "The original line that no longer exists")]
+        issues = T.stale_issues(rows, sources)
+        self.assertEqual(len(issues), 1)
+        self.assertEqual(issues[0][1], "陈旧")
+        self.assertEqual(issues[0][2], "源文已不存在")
+
+    def test_present_source_is_clean(self):
+        d = self._project()
+        sources = T.collect_source_literals(d / "game")
+        rows = [("a.rpy:4", "A completely different line of text")]
+        self.assertEqual(T.stale_issues(rows, sources), [])
+
+    def test_short_line_is_skipped(self):
+        """短句（量词/拟声词）正常迭代太多，报出来是噪音。"""
+        self.assertEqual(T.stale_issues([("a.rpy:4", "Hi there")], set()), [])
+
+    def test_same_source_reported_once(self):
+        rows = [("a.rpy:4", "The original line that no longer exists"),
+                ("b.rpy:9", "The original line that no longer exists")]
+        self.assertEqual(len(T.stale_issues(rows, set())), 1)
+
+    def test_multiline_source_literal_is_matched(self):
+        """Ren'Py 允许 say 字符串跨行；跨行字面量 literal_eval 失败会带回引号。"""
+        d = self._project(
+            source='label start:\n    e "Do I really have to go through it again? '
+                   'With all the same emotions\n    and expressions?"\n',
+            tl_body='translate schinese start_abc:\n\n'
+            '    # e "Do I really have to go through it again? With all the same '
+            'emotions and expressions?"\n'
+            '    e "我真的要把同样的事再走一遍吗？"\n',
+        )
+        sources = T.collect_source_literals(d / "game")
+        rows = [("a.rpy:4", "Do I really have to go through it again? "
+                 "With all the same emotions and expressions?")]
+        self.assertEqual(T.stale_issues(rows, sources), [])
+
+    def test_escape_variants_are_folded(self):
+        """源文 \\[ \\] \\% \\" 与译文注释 [[ %% " 指同一个字面。"""
+        d = self._project(
+            source='label start:\n    e "{i}Take care.{/i} {size=-10}\\[Edited\\]{/size}"\n',
+            tl_body='translate schinese start_abc:\n\n'
+            '    # e "{i}Take care.{/i} {size=-10}[[Edited]{/size}"\n'
+            '    e "{i}保重。{/i} {size=-10}[已编辑]{/size}"\n',
+        )
+        sources = T.collect_source_literals(d / "game")
+        rows = [("a.rpy:4", "{i}Take care.{/i} {size=-10}[[Edited]{/size}")]
+        self.assertEqual(T.stale_issues(rows, sources), [])
+
+        # 转义引号：源文 \"中\"，译文注释里已是裸引号
+        d2 = self._project(
+            source='label start:\n    "Even if it is a \\"private\\" school, '
+                   'the fact is it lets an amnesiac \\"teach\\"."\n',
+            tl_body='translate schinese start_abc:\n\n'
+            '    # "Even if it is a \\"private\\" school, the fact is it lets an '
+            'amnesiac \\"teach\\"."\n'
+            '    "就算它是\\"私立\\"学校，事实也是让一个失忆症患者来\\"教\\"课。"\n',
+        )
+        sources2 = T.collect_source_literals(d2 / "game")
+        rows2 = [("a.rpy:4", 'Even if it is a "private" school, the fact is it '
+                  'lets an amnesiac "teach".')]
+        self.assertEqual(T.stale_issues(rows2, sources2), [])
+
+    def test_flag_off_by_default(self):
+        """有孤儿块但未传 --stale：不报、退出码 0（默认路径不变）。"""
+        d = self._project()
+        with self.assertRaises(SystemExit) as cm:
+            _main([str(d / "game"), "--lang", "schinese"])
+        self.assertEqual(cm.exception.code, 0)
+
+    def test_flag_reports_and_exits_nonzero(self):
+        d = self._project()
+        with self.assertRaises(SystemExit) as cm:
+            _main([str(d / "game"), "--lang", "schinese", "--stale"])
+        self.assertEqual(cm.exception.code, 1)
+
+
+class TestMqmScore(unittest.TestCase):
+    """MQM 式质量记分（--score）：维度/严重度/千字率/发布线（2026-11-29）。"""
+
+    def test_maps_levels_to_dimensions(self):
+        issues = [("a:1", "崩溃", "未知文本标签", ""),
+                  ("a:2", "显示", "空译文", ""),
+                  ("a:3", "术语", "术语未落实", ""),
+                  ("a:4", "陈旧", "源文漂移", "")]
+        sc = T.mqm_score(issues, [], 1000)
+        dims = sc["by_dim"]
+        self.assertIn("设计/技术", dims)   # 崩溃
+        self.assertIn("流畅", dims)        # 显示
+        self.assertIn("术语", dims)
+        self.assertIn("准确性", dims)      # 陈旧
+        self.assertEqual(sc["by_severity"]["critical"], 1)
+        self.assertEqual(sc["by_severity"]["major"], 2)   # 显示 + 术语
+
+    def test_untranslated_counts_as_accuracy_minor(self):
+        sc = T.mqm_score([], [("a:1", "Good morning.")], 1000)
+        self.assertIn("准确性", sc["by_dim"])
+        self.assertEqual(sc["by_severity"]["minor"], 1)
+
+    def test_fix_level_not_penalized(self):
+        """--fix 已处理项（[修复]）不计罚。"""
+        sc = T.mqm_score([("a:1", "修复", "已自动修复", "")], [], 1000)
+        self.assertEqual(sc["raw_penalty"], 0.0)
+        self.assertEqual(sc["verdict"], "pass")
+
+    def test_per_kchar_rate_and_verdict(self):
+        """千字率按罚分/字数×1000；≤9 pass、>18 fail、中间 review。"""
+        one_major = [("a:1", "显示", "空译文", "")]
+        self.assertEqual(T.mqm_score(one_major, [], 1000)["score"], 5.0)  # 5/千字
+        self.assertEqual(T.mqm_score(one_major, [], 1000)["verdict"], "pass")
+        sc = T.mqm_score(one_major, [], 200)      # 25/千字 → fail
+        self.assertEqual(sc["score"], 25.0)
+        self.assertEqual(sc["verdict"], "fail")
+        sc2 = T.mqm_score(one_major, [], 500)     # 10/千字 → review
+        self.assertEqual(sc2["score"], 10.0)
+        self.assertEqual(sc2["verdict"], "review")
+
+    def test_empty_project_is_pass(self):
+        sc = T.mqm_score([], [], 0)
+        self.assertEqual(sc["score"], 0.0)
+        self.assertEqual(sc["verdict"], "pass")
+
+
+class TestCheckFileStats(unittest.TestCase):
+    """--score 依赖的字数统计：stats 为 None 时不改变原行为。"""
+
+    def _tl(self, d, body):
+        tl = Path(d) / "game" / "tl" / "schinese"
+        tl.mkdir(parents=True)
+        (tl / "script.rpy").write_text(body, encoding="utf-8")
+        return tl
+
+    def test_stats_accumulate_when_requested(self):
+        with tempfile.TemporaryDirectory() as d:
+            tl = self._tl(d, 'translate schinese s_1a2b3c4d:\n\n'
+                            '    # e "Hello there."\n    e "你好呀。"\n')
+            issues, unt, stats = [], [], {"chars": 0, "lines": 0}
+            T.check_file(tl / "script.rpy", issues, unt, stats=stats)
+            self.assertEqual(stats["lines"], 1)
+            self.assertGreater(stats["chars"], 0)
+
+    def test_stats_none_is_backward_compatible(self):
+        with tempfile.TemporaryDirectory() as d:
+            tl = self._tl(d, 'translate schinese s_1a2b3c4d:\n\n'
+                            '    # e "Hello there."\n    e "你好呀。"\n')
+            issues, unt = [], []
+            T.check_file(tl / "script.rpy", issues, unt)  # 不传 stats 不报错
+            self.assertEqual(unt, [])
 
 
 def _main(argv):

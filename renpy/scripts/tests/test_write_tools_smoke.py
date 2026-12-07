@@ -39,6 +39,32 @@ for _p in (_NAMES, _SETUP):
 PYTHON = sys.executable
 ENV = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONDONTWRITEBYTECODE="1")
 
+
+def _pythonpath_honored():
+    """探测本机 Python 是否吃 PYTHONPATH（内嵌 _pth 发行版不吃，桩遮不住真实包）。
+
+    用抛 ImportError 的探针模块验证：PYTHONPATH 生效 → import 必败；
+    被忽略（如 pythonXY._pth 内嵌模式）→ 照样导入真实包 → 探针返回 False，
+    依赖 test_default_degrades_without_openpyxl 必须跳过而不是误报。
+    """
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / "openpyxl.py").write_text(
+            'raise ImportError("probe")\n', encoding="utf-8")
+        r = subprocess.run(
+            [PYTHON, "-c", "import openpyxl"],
+            capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=d),
+            timeout=60)
+        return r.returncode != 0
+
+
+try:
+    import openpyxl  # noqa: F401
+    _HAS_OPENPYXL = True
+except ImportError:
+    _HAS_OPENPYXL = False
+
+_PYTHONPATH_OK = _pythonpath_honored()
+
 MINI_PROJECT = {
     "game/script.rpy": (
         'define e = Character("Eileen", who_font="DejaVuSans.ttf")\n'
@@ -131,6 +157,7 @@ class TestMakeGlossary(unittest.TestCase):
             self.assertEqual(before, after,
                              "make_glossary --no-xlsx 在项目目录里写了东西")
 
+    @unittest.skipUnless(_HAS_OPENPYXL, "本机无 openpyxl；降级路径由 test_default_degrades_without_openpyxl 钉")
     def test_default_xlsx_written_to_project_root(self):
         """默认生成 AiNiee 三栏 xlsx 到游戏根目录（原文|译文|备注）。
 
@@ -155,6 +182,7 @@ class TestMakeGlossary(unittest.TestCase):
             self.assertEqual(ws.cell(2, 1).value, "Eileen")
             self.assertEqual(ws.cell(2, 2).value, "艾琳")
 
+    @unittest.skipUnless(_HAS_OPENPYXL, "本机无 openpyxl；--finalize 的 fail-closed 由 write_ainiee_xlsx 保证")
     def test_finalize_generates_full_xlsx(self):
         """--finalize 读 AI 定稿 JSONL → 完整版 xlsx（备注列取 info）。
 
@@ -195,6 +223,39 @@ class TestMakeGlossary(unittest.TestCase):
         r = _run(os.path.join(_NAMES, "make_glossary.py"),
                  ["/nonexistent/xyz_project"])
         self.assertNotEqual(r.returncode, 0)
+
+    @unittest.skipUnless(
+        _PYTHONPATH_OK,
+        "本机 Python 忽略 PYTHONPATH（pythonXY._pth 内嵌模式），桩无法遮蔽真实 "
+        "openpyxl；降级断言只在标准 Python 上可模拟")
+    def test_default_degrades_without_openpyxl(self):
+        """依赖约定（README 维护约定 #8）：缺 openpyxl 时默认路径降级只出 JSON + 如实警告。
+
+        用抛 ImportError 的桩 openpyxl 模拟缺依赖（PYTHONPATH 优先于
+        site-packages），不动真实环境。显式 --xlsx / --finalize 仍 fail-closed。
+        """
+        with tempfile.TemporaryDirectory() as d:
+            proj = _make_project(d, MINI_TL)
+            stub = Path(d) / "stubs"
+            stub.mkdir()
+            (stub / "openpyxl.py").write_text(
+                'raise ImportError("simulated missing openpyxl")\n',
+                encoding="utf-8")
+            out = Path(d) / "g.json"
+            env = dict(ENV, PYTHONPATH=str(stub) + os.pathsep
+                       + ENV.get("PYTHONPATH", ""))
+            r = subprocess.run(
+                [PYTHON, os.path.join(_NAMES, "make_glossary.py"),
+                 str(proj), "-o", str(out), "--lang", "schinese"],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", env=env, timeout=120)
+            self.assertEqual(r.returncode, 0,
+                             f"降级路径应照常成功:\n{r.stdout}\n{r.stderr}")
+            self.assertTrue(out.is_file(), "降级不得影响 JSON 草稿产出")
+            self.assertFalse((proj / "术语表.xlsx").exists(),
+                             "缺依赖时不该产出 xlsx")
+            self.assertIn("openpyxl", r.stderr,
+                          "降级必须如实警告，不能静默跳过")
 
 
 class TestSetupFonts(unittest.TestCase):

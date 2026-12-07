@@ -109,6 +109,96 @@ class TestHalfPunct(unittest.TestCase):
         self.assertEqual(sq.half_punct_hits("Hello, world!"), set())
 
 
+class TestHalfDots(unittest.TestCase):
+    """半角句点省略号（3+ 连点）：2026-11-28 Dissonance 抽样实证后纳入。"""
+
+    def test_dots_flagged_at_entry_level(self):
+        hits, _ = sq.entry_issues(_entry("...No point in thinking about that now.",
+                                         "....现在想这些也没用。"))
+        self.assertTrue(any("半角句点省略号" in h for h in hits))
+
+    def test_double_dot_not_flagged(self):
+        """单/两连点不查（合法场景太多）。"""
+        hits, _ = sq.entry_issues(_entry("Wait.. what?", "等等..什么？"))
+        self.assertFalse(any("半角句点省略号" in h for h in hits))
+
+    def test_decimal_and_version_exempt(self):
+        """小数/版本号无 3 连点，不误报。"""
+        hits, _ = sq.entry_issues(_entry("It costs 1.5 and needs v1.2.3.",
+                                         "价格是 1.5，需要 v1.2.3 版本。"))
+        self.assertFalse(any("半角句点省略号" in h for h in hits))
+
+    def test_english_line_not_flagged(self):
+        """无中文正文不判（同半角标点口径）。"""
+        hits, _ = sq.entry_issues(_entry("Really...", "Really..."), "schinese")
+        self.assertFalse(any("半角句点省略号" in h for h in hits))
+
+
+class TestTradMixed(unittest.TestCase):
+    """简繁混排（2026-12-06 AfterDark 0.26 实测新增）：schinese 译文里的繁体专用字。"""
+
+    def test_trad_reported(self):
+        """繁体专用字命中（AfterDark Brooklyn 线真实样本）。"""
+        hits, _ = sq.entry_issues(
+            _entry("The light catches her hair for a moment.",
+                   "光线瞬間照亮她的頭髮，隨後她轉身離開。"), "schinese")
+        self.assertTrue(any(h.startswith("简繁混排") for h in hits))
+
+    def test_trad_hits_list_chars(self):
+        """hit 里带命中的繁体字证据（保序去重）。"""
+        hits, _ = sq.entry_issues(_entry("Hi.", "这是个頭字。"), "schinese")
+        mixed = [h for h in hits if h.startswith("简繁混排")]
+        self.assertEqual(mixed, ["简繁混排:頭"])
+
+    def test_simplified_not_reported(self):
+        """纯简体不误报（含简繁同形字：外/站/瞬/会 等）。"""
+        hits, _ = sq.entry_issues(
+            _entry("She stands outside for a moment.",
+                   "她瞬间站在外面，随后转身离开脚步声回荡。"), "schinese")
+        self.assertFalse(any(h.startswith("简繁混排") for h in hits))
+
+    def test_simplified_legit_words_not_reported(self):
+        """简体中仍合法的排除字不误报：著/乾/藉/徵/祇/瞭。"""
+        hits, _ = sq.entry_issues(
+            _entry("He is famous.", "他著名的著作描写干燥的狼藉现场。"), "schinese")
+        self.assertFalse(any(h.startswith("简繁混排") for h in hits))
+
+    def test_tchinese_not_checked(self):
+        """tchinese 目标繁体合法，不查简繁混排。"""
+        hits, _ = sq.entry_issues(
+            _entry("The light catches her hair.",
+                   "光線瞬間照亮她的頭髮。"), "tchinese")
+        self.assertFalse(any(h.startswith("简繁混排") for h in hits))
+
+    def test_proper_ellipsis_not_flagged(self):
+        hits, _ = sq.entry_issues(_entry("...I see.", "……原来如此。"))
+        self.assertFalse(any("半角句点省略号" in h for h in hits))
+
+
+class TestUfffD(unittest.TestCase):
+    """U+FFFD 缺字（2026-12-06 AfterDark 玩家截图反馈新增）：
+    编码转换丢字留下的替换符，渲染成 tofu，任何目标语言必报。"""
+
+    def test_ufffd_reported(self):
+        """AfterDark 真实样本：(我大概不该打□……)，□ 即 U+FFFD。"""
+        hits, _ = sq.entry_issues(
+            _entry("(I probably shouldn't intrude....)",
+                   "(我大概不该打\ufffd……)"), "schinese")
+        self.assertIn("U+FFFD缺字", hits)
+
+    def test_ufffd_language_neutral(self):
+        """非中文目标同样必报（数据损坏与语言无关）。"""
+        hits, _ = sq.entry_issues(
+            _entry("Bonjour.", "Je suis d\ufffdsol\ufffde."), "french")
+        self.assertIn("U+FFFD缺字", hits)
+
+    def test_clean_line_not_flagged(self):
+        hits, _ = sq.entry_issues(
+            _entry("(I probably shouldn't intrude....)",
+                   "(我大概不该打扰……)"), "schinese")
+        self.assertNotIn("U+FFFD缺字", hits)
+
+
 class TestSimilarity(unittest.TestCase):
     """相似度漏翻：LG 同口径（包含快判 + Jaccard 0.8）。"""
 
@@ -210,6 +300,35 @@ class TestCli(unittest.TestCase):
                 capture_output=True, text=True, encoding="utf-8")
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual(json.loads(out.read_text(encoding="utf-8")), [])
+
+
+class TestAllowlist(unittest.TestCase):
+    """刻意保留原文的专名（白名单）不算外文残留。"""
+
+    def test_allowlisted_fragment_is_exempt(self):
+        self.assertEqual(sq.foreign_residue_fragments("Sumu 在这里", {"sumu"}), [])
+
+    def test_non_allowlisted_fragment_still_reported(self):
+        frags = sq.foreign_residue_fragments("Sumu 说 hello", {"sumu"})
+        self.assertEqual(frags, ["hello"])
+
+    def test_entry_issues_keeps_other_hits(self):
+        e = _entry("Sumu!", "Sumu 好!")
+        hits, _ = sq.entry_issues(e, "schinese", {"sumu"})
+        self.assertFalse(any(h.startswith("外文残留") for h in hits), hits)
+        self.assertTrue(any(h.startswith("半角标点") for h in hits), hits)
+
+    def test_allowlist_auto_probe_from_project_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".cache").mkdir()
+            (root / ".cache" / "glossary_allowlist.txt").write_text(
+                "Sumu\n", encoding="utf-8")
+            sys.path.insert(0, str(_TOOLS / "shared"))
+            from allowlist import load_allowlist_set
+            allow, path = load_allowlist_set(root)
+            self.assertEqual(allow, {"sumu"})
+            self.assertIsNotNone(path)
 
 
 if __name__ == "__main__":

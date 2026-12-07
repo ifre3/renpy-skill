@@ -2,6 +2,10 @@
 """
 Ren'Py 人名翻译统一脚本 v6 — 三步流程：收集 → 分类 → 统一
 ============================================================
+另有两步独立流程（不并入默认三步）：中文变体
+  4/zh-discover  中文变体候选发现：确定性字符证据产出候选组，不猜语义
+  5/zh-apply     AI 裁决 → 定稿门 → 输出 apply 批次 JSON（回填交给
+                 autotranslate.py apply）
 
 设计原则：变体来源严格限制，不做滑动窗口猜测。
 变体只有两种来源：
@@ -41,12 +45,33 @@ sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shared")
 )
 from backup import atomic_write_text  # type: ignore  # noqa: E402
+from generic_terms import candidate_bucket, is_generic_role  # type: ignore  # noqa: E402
 from rpy_syntax import (  # type: ignore  # noqa: E402
     iter_translation_pairs,
     parse_new_line,
     parse_translation_line,
     replace_literal_content,
 )
+
+
+def _write_json(path, payload):
+    """原子写 JSON（复用 shared/backup，风格与其它脚本一致）。"""
+    atomic_write_text(
+        path, json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def _write_text(path, content):
+    atomic_write_text(path, content, encoding="utf-8", newline="\n")
+
+
+def _read_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
 
 # ─── 默认路径 ───────────────────────────────────────────────
 DEFAULT_GLOSSARY = r"glossary.json"
@@ -85,7 +110,9 @@ def _load_skip_files():
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, ValueError) as exc:
-        print(f"[WARN] {_SKIP_FILES_JSON} 读取失败，改用默认清单：{exc}", file=sys.stderr)
+        print(
+            f"[WARN] {_SKIP_FILES_JSON} 读取失败，改用默认清单：{exc}", file=sys.stderr
+        )
         return set(_DEFAULT_SKIP_FILES)
     if isinstance(data, list):
         return set(_DEFAULT_SKIP_FILES) | {str(x) for x in data}
@@ -172,7 +199,11 @@ def parse_blocks(lines):
             en = pair.original
         else:
             source_line = lines[pair.original_line - 1].strip()
-            en = source_line[1:].strip() if source_line.startswith("#") else pair.original
+            en = (
+                source_line[1:].strip()
+                if source_line.startswith("#")
+                else pair.original
+            )
         blocks.append(
             {
                 "comment_line": pair.original_line,
@@ -333,12 +364,14 @@ def step2_classify(collection_path, output_path, interactive=False, auto=False):
         info["omitted_count"] += 1
         if "omitted_refs" not in info:
             info["omitted_refs"] = []
-        info["omitted_refs"].append({
-            "file": ref["file"],
-            "line": ref["line"],
-            "en_context": ref["en_context"],
-            "cn_text": ref["cn_text"],
-        })
+        info["omitted_refs"].append(
+            {
+                "file": ref["file"],
+                "line": ref["line"],
+                "en_context": ref["en_context"],
+                "cn_text": ref["cn_text"],
+            }
+        )
 
     # 汇总打印
     print("\n" + "=" * 70)
@@ -355,9 +388,7 @@ def step2_classify(collection_path, output_path, interactive=False, auto=False):
         standard = info["standard"]
         ok = info["ok_count"]
         omitted = info["omitted_count"]
-        variant_items = sorted(
-            info["variants"].items(), key=lambda x: -x[1]["count"]
-        )
+        variant_items = sorted(info["variants"].items(), key=lambda x: -x[1]["count"])
         variant_count = len(variant_items)
         variant_occ = sum(v["count"] for v in info["variants"].values())
 
@@ -422,12 +453,14 @@ def _add_variant(info, variant, ref):
     if variant not in info["variants"]:
         info["variants"][variant] = {"count": 0, "occurrences": []}
     info["variants"][variant]["count"] += 1
-    info["variants"][variant]["occurrences"].append({
-        "file": ref["file"],
-        "line": ref["line"],
-        "en_context": ref["en_context"],
-        "cn_text": ref["cn_text"],
-    })
+    info["variants"][variant]["occurrences"].append(
+        {
+            "file": ref["file"],
+            "line": ref["line"],
+            "en_context": ref["en_context"],
+            "cn_text": ref["cn_text"],
+        }
+    )
 
 
 def show_occurrences(occurrences, max_show=3):
@@ -494,7 +527,9 @@ def _replace_name_in_dialogue(line, old_name, new_name):
     return replace_literal_content(line, literal, new_dialog), 1
 
 
-def step3_unify(classification_path, tl_dir, dry_run=False, apply=False, rollback=False):
+def step3_unify(
+    classification_path, tl_dir, dry_run=False, apply=False, rollback=False
+):
     """根据分类结果执行变体替换。
 
     读取 Step 2 的分类结果（variants 归组），对每个变体执行替换。
@@ -521,13 +556,15 @@ def step3_unify(classification_path, tl_dir, dry_run=False, apply=False, rollbac
         standard = info["standard"]
         for variant_text, vinfo in info.get("variants", {}).items():
             for occ in vinfo["occurrences"]:
-                replacements.append({
-                    "en_name": en_name,
-                    "old": variant_text,
-                    "new": standard,
-                    "line": occ["line"],
-                    "file": occ["file"],
-                })
+                replacements.append(
+                    {
+                        "en_name": en_name,
+                        "old": variant_text,
+                        "new": standard,
+                        "line": occ["line"],
+                        "file": occ["file"],
+                    }
+                )
 
     if not replacements:
         print("没有需要替换的变体。")
@@ -677,16 +714,509 @@ def _do_rollback(tl_dir, backup_dir):
 
 
 # ═══════════════════════════════════════════════════════════════
+# Step 4/5: 中文变体 —— 确定性候选 → AI 裁决 → 定稿落盘
+# ═══════════════════════════════════════════════════════════════
+#
+# 为什么单开一条流程：Step 2 的变体只有两种来源（译文含英文原名 / 含标准
+# 译名），所以「露西 / 鲁茜」这种中文↔中文的分歧永远落不进 variants，只会
+# 沉到 omitted 里等人自己翻。这里补的就是这一类。
+#
+# 分工（沿用 make_glossary 的架构）：
+#   * 本脚本 Step 4 只做确定性取证：拿标准译名的长度和字符当证据，取译文里
+#     长度 ±1、至少共享一个汉字的连续中文片段当候选。可复现，零猜测。
+#   * 该不该判成同一个人、最终采用哪个写法，交给 AI 读候选组的证据行裁决。
+#     零字符重叠的写法（露西→鲁茜）脚本捞不到，进 unresolved 让 AI 看行文，
+#     但 AI 提议的写法必须在证据行里逐字出现，脚本核对后才收——提议权给它，
+#     验收权留在脚本。
+#   * 默认要人工在裁决结果里标 confirmed 才落盘；--auto 只放行
+#     confidence >= --min-confidence 的高置信组。
+#   * 落盘不自己写文件：输出 apply 批次 JSON，交给 autotranslate.py apply
+#     --input，复用它的锚点三重匹配与 .bak 机制。
+
+ZH_MIN_COUNT = 2  # 进提示词的候选至少出现次数（低于此值只留在 JSON 备查）
+ZH_REVIEW_TOP = 5  # 次数不足但排名靠前的候选仍送审，避免埋掉真变体
+ZH_MAX_CANDIDATES = 30  # 每组最多送审候选数，按出现次数截断
+ZH_MAX_EXAMPLES = 3  # 每个候选附带的例句数
+ZH_MAX_UNRESOLVED = 40  # 每组最多附带的 unresolved 行数
+ZH_REF_CAP = 50  # 单个候选最多保留的引用条数（够替换与举证）
+
+
+def _is_cjk_char(ch):
+    """是否汉字。候选片段必须是纯汉字，否则会把标点/英文拖进来。"""
+    return "\u4e00" <= ch <= "\u9fff"
+
+
+def zh_candidate_spans(cn_text, standard):
+    """从一条译文里取出「可能是这个人名写法」的连续汉字片段。
+
+    纯字符证据，不做语义判断：长度取标准译名的 ±1（2~8 字），且至少与
+    标准译名共享一个汉字。于是同形近形变体（露西→露希/露丝/露西娅）能被
+    捞到，零字符重叠的（露西→鲁茜）捞不到——那是 unresolved 的活。
+    返回 {片段: 与标准译名共享的汉字数}。
+    """
+    base = len(standard)
+    lengths = [n for n in (base - 1, base, base + 1) if 2 <= n <= 8]
+    std_chars = set(standard)
+    found = {}
+    for size in lengths:
+        for start in range(0, len(cn_text) - size + 1):
+            span = cn_text[start : start + size]
+            if span == standard:
+                continue
+            if not all(_is_cjk_char(ch) for ch in span):
+                continue
+            shared = len(set(span) & std_chars)
+            if shared < 1:
+                continue
+            # 边缘对齐：首字或末字必须与标准译名同位置的字相同。否则滑窗会
+            # 把相邻动词吞进来（「看见露」「见露希」），噪声压过真变体。
+            if span[0] != standard[0] and span[-1] != standard[-1]:
+                continue
+            if shared > found.get(span, 0):
+                found[span] = shared
+    return found
+
+
+def step4_discover_zh_variants(glossary, tl_dir, groups_path, prompt_path):
+    """扫描译文，产出中文变体候选组 + 给 AI 的裁决提示词。
+
+    输出 JSON（候选组 + 证据）与 markdown（提示词 + 内联证据），两者都落
+    ``<tl_dir>/.cache/``，跨会话可续。
+    """
+    name_map = load_glossary(glossary) if isinstance(glossary, str) else glossary
+    files = collect_files(tl_dir)
+    groups = {}
+    total_blocks = 0
+    total_refs = 0
+
+    for filepath in files:
+        relpath = os.path.relpath(filepath, tl_dir)
+        with open(filepath, "r", encoding="utf-8") as f:
+            lines = f.read().split("\n")
+        for pair in iter_translation_pairs(lines):
+            if pair.translated is None:
+                continue
+            total_blocks += 1
+            en = pair.original
+            cn = pair.translated
+            for en_name, standard in name_map.items():
+                if not standard:
+                    continue
+                if not is_name_reference(en, en_name):
+                    continue
+                if standard in cn:
+                    continue  # 已经是标准译名
+                if en_name.lower() in cn.lower():
+                    continue  # 英文原名残留，属 Step 2/3 的英文变体
+                total_refs += 1
+                group = groups.setdefault(
+                    en_name,
+                    {
+                        "en": en_name,
+                        "standard": standard,
+                        "candidates": {},
+                        "unresolved": [],
+                    },
+                )
+                ref = {
+                    "file": relpath,
+                    "line": pair.original_line,
+                    "cn_line": pair.translated_line,
+                    "type": pair.kind,
+                    "char": pair.translated_speaker or pair.original_speaker,
+                    "orig": en,
+                    "cn": cn,
+                }
+                spans = zh_candidate_spans(cn, standard)
+                if not spans:
+                    if len(group["unresolved"]) < ZH_MAX_UNRESOLVED:
+                        group["unresolved"].append(ref)
+                    continue
+                for span, shared in spans.items():
+                    cand = group["candidates"].setdefault(
+                        span,
+                        {"text": span, "shared": shared, "count": 0, "refs": []},
+                    )
+                    cand["count"] += 1
+                    if len(cand["refs"]) < ZH_REF_CAP:
+                        cand["refs"].append(ref)
+
+    # 修剪：先标噪声，再按出现次数排序，只把有分量（或前几名）的送审
+    stats_bucket = {"泛用词": 0, "边界碎片": 0, "泛称组": 0}
+    for en_name, group in groups.items():
+        standard = group["standard"]
+        # 身份泛称（Everyone/Both/Girl A）整组默认跳过：不是人名，不必统一
+        group["generic"] = is_generic_role(en_name)
+        if group["generic"]:
+            stats_bucket["泛称组"] += 1
+        ranked = sorted(
+            group["candidates"].values(),
+            # 排序取「双对齐优先」：首末都对齐的真变体（露西→露希）压过
+            # 只有一端对齐的滑窗碎片；同档再按出现次数。
+            key=lambda c: (
+                0 if c["text"][0] == standard[0] and c["text"][-1] == standard[-1] else 1,
+                -c["count"],
+                -c["shared"],
+                c["text"],
+            ),
+        )
+        for cand in ranked:
+            cand["dual_aligned"] = (
+                cand["text"][0] == standard[0] and cand["text"][-1] == standard[-1]
+            )
+            cand["bucket"] = candidate_bucket(cand["text"])
+            if cand["bucket"]:
+                stats_bucket[cand["bucket"]] += 1
+            # 包含剪枝：被更短候选包含、且次数不占优 → 是滑窗吞字噪声
+            # （「露希了」之于「露希」）。真·长名（梅伊莎）次数通常自成一档。
+            cand["noise"] = any(
+                other is not cand
+                and other["text"]
+                and other["text"] != cand["text"]
+                and other["text"] in cand["text"]
+                and other["count"] >= cand["count"]
+                for other in ranked
+            )
+        rank = 0
+        for cand in ranked:
+            if cand["noise"] or cand["bucket"] or group["generic"]:
+                cand["reviewable"] = False
+                continue
+            rank += 1
+            # 出现次数达标，或排名靠前（单次出现也可能是真变体，别一概埋掉）
+            cand["reviewable"] = cand["count"] >= ZH_MIN_COUNT or rank <= ZH_REVIEW_TOP
+        group["candidates"] = {c["text"]: c for c in ranked}
+
+    output = {
+        "description": "中文变体候选组 — 确定性取证（Step 4 zh-discover）",
+        "tl_dir": tl_dir,
+        "glossary_file": glossary if isinstance(glossary, str) else "",
+        "stats": {
+            "files": len(files),
+            "blocks": total_blocks,
+            "name_refs_without_standard": total_refs,
+            "groups": len(groups),
+            # 预过滤掉、但保留在 JSON 备查的条目（见 shared/generic_terms.py）
+            "bucketed": stats_bucket,
+        },
+        "groups": groups,
+    }
+    _write_json(groups_path, output)
+    _write_text(prompt_path, _zh_prompt_markdown(output, groups_path))
+    return output
+
+
+def _zh_prompt_markdown(output, groups_path):
+    """生成给 AI 的裁决提示词（内联证据，避免模型还要自己解析 JSON）。"""
+    lines = [
+        "# 中文人名变体裁决",
+        "",
+        "你在裁决**同一个英文角色名在译文里出现的不同中文写法，是否指同一个人**。",
+        "",
+        "## 输入说明",
+        "",
+        "下面每组给一个英文名、它的标准译名，以及两组证据：",
+        "",
+        "- `候选`：脚本按「长度≈标准译名 ±1 且至少共享一个汉字」捞出的写法，"
+        "附出现次数、共享字数、所在角色和例句。**这是脚本的猜测，不是结论。**",
+        "- `未识别`：译文里既没有标准译名、也没有英文原名、且没有捞到候选的行。"
+        "零字符重叠的写法（如标准「露西」而译文写「鲁茜」）只会出现在这里。",
+        "",
+        "## 你只做两件事",
+        "",
+        "1. 判定候选写法是否与标准译名指同一个人；",
+        "2. 若指同一人，选定保留哪个写法（通常是标准译名）。",
+        "",
+        "## 硬约束",
+        "",
+        "- 认可一个候选，必须有证据支持：它在这些行里处在人名位置，而且同一"
+        "行的英文原文确实提到该角色。仅仅字面相近不算。",
+        "- 若你在 `未识别` 行里看出某个写法其实是这个角色，把它写进 `suggest`，"
+        "**必须逐字照抄该行中文里真实出现的片段**；脚本会核对，找不到就丢弃。",
+        "- 拿不准就 `same_person: false`，不要凑数——错判会把别的角色的台词改掉。",
+        "- `confidence` 用 0~1 表达你的把握：证据行多、位置明确、字面接近 → 高；"
+        "只有一两行、靠猜读音 → 低。",
+        "",
+        "## 输出格式",
+        "",
+        "严格输出一个 JSON 对象（不要 Markdown 代码块、不要解释）：",
+        "",
+        "```json",
+        "{",
+        '  "groups": [',
+        "    {",
+        '      "en": "Lucy",',
+        '      "standard": "露西",',
+        '      "verdicts": [',
+        '        {"candidate": "露希", "same_person": true, "adopt": "露西",',
+        '         "confidence": 0.92, "reason": "同一行英文提到 Lucy，写法音近"}',
+        "      ],",
+        '      "suggestions": [',
+        '        {"suggest": "鲁茜", "same_person": true, "adopt": "露西",',
+        '         "confidence": 0.7, "reason": "该行英文提到 Lucy，行内只有这一处人名"}',
+        "      ]",
+        "    }",
+        "  ]",
+        "}",
+        "```",
+        "",
+        "`adopt` 只能填标准译名，或本组内你判为同一人的另一个候选。",
+        "",
+        "## 证据",
+        "",
+        f"完整候选组 JSON：`{groups_path}`",
+        "",
+    ]
+    skipped_generic = []
+    for en_name, group in output["groups"].items():
+        if group.get("generic"):
+            skipped_generic.append(f"{en_name} → {group['standard']}")
+            continue
+        lines.append(f"### {en_name} → {group['standard']}")
+        reviewable = [c for c in group["candidates"].values() if c["reviewable"]]
+        if reviewable:
+            lines.append("")
+            lines.append("候选：")
+        for pos, cand in enumerate(reviewable):
+            chars = "、".join(sorted(set(cand["text"]) & set(group["standard"])))
+            lines.append(
+                f"- `{cand['text']}` × {cand['count']}（共享字：{chars or '无'}）"
+            )
+            # 例句预算：前 3 个候选给 2 条，其余 1 条。同一写法的 46 次出现
+            # 只需一次定论，多给例句只是让 AI 重复同一判断（实测 465 处引用
+            # 里大部分是重复）。
+            for ref in cand["refs"][: 2 if pos < 3 else 1]:
+                lines.append(
+                    f"  - {ref['file']}:L{ref['line']} `{ref['orig']}` → `{ref['cn']}`"
+                )
+        if group["unresolved"]:
+            lines.append("")
+            lines.append("未识别：")
+            for ref in group["unresolved"][: ZH_MAX_EXAMPLES * 3]:
+                lines.append(
+                    f"- {ref['file']}:L{ref['line']} `{ref['orig']}` → `{ref['cn']}`"
+                )
+        lines.append("")
+    if skipped_generic:
+        lines.append("### 默认跳过（身份泛称，不是人名）")
+        lines.append("")
+        lines.append(
+            "、".join(skipped_generic[:20])
+            + (f" 等 {len(skipped_generic)} 组" if len(skipped_generic) > 20 else "")
+        )
+        lines.append("")
+        lines.append(
+            "这些是 Everyone/Both/Girl 之类的身份泛称，译文里的各种写法属正常语言现象，"
+            "不需要统一；候选仍留在 JSON 的 `groups` 里备查。若确有把泛称当人名用的"
+            "个别案例，单独按人名处理。"
+        )
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _replace_zh_variant(text, old, new, longer_names=()):
+    """把译文里的旧写法换成新写法，避开更长名字内部的误伤。
+
+    短名字（如两字名）在中文里天然前后都是汉字，不能用「前后不挨汉字」
+    判断；改为「不被更长的已认可写法覆盖」——这样 "露" 不会把 "露西亚"
+    拆坏。
+    """
+    if not old or old == new or old not in text:
+        return text, 0
+    blocked = []
+    for name in longer_names:
+        if not name or len(name) <= len(old) or name == old:
+            continue
+        start = 0
+        while True:
+            idx = text.find(name, start)
+            if idx < 0:
+                break
+            blocked.append((idx, idx + len(name)))
+            start = idx + 1
+    parts = []
+    cursor = 0
+    replaced = 0
+    while True:
+        idx = text.find(old, cursor)
+        if idx < 0:
+            break
+        end = idx + len(old)
+        if any(a < end and idx < b for a, b in blocked):
+            parts.append(text[cursor:end])
+            cursor = end
+            continue
+        parts.append(text[cursor:idx])
+        parts.append(new)
+        replaced += 1
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts), replaced
+
+
+def _resolve_verdicts(groups, verdicts, auto, min_confidence):
+    """把 AI 裁决解析成可执行/待确认/驳回三堆。"""
+    accepted = {}  # en -> [(候选写法, 采用写法, refs)]
+    pending = []  # 需要人工标 confirmed 的
+    rejected = []  # 未通过核对
+    apply_now = {}  # 本次可落盘的
+    for entry in verdicts.get("groups", []):
+        en_name = entry.get("en")
+        group = groups.get(en_name)
+        if not group:
+            rejected.append(f"{en_name}: 候选组里没有这个英文名")
+            continue
+        standard = group["standard"]
+        candidates = group["candidates"]
+        suggestions = entry.get("suggestions") or []
+        items = list(entry.get("verdicts") or []) + list(suggestions)
+        for item in items:
+            if not isinstance(item, dict):
+                rejected.append(f"{en_name}: 裁决项不是对象")
+                continue
+            if not item.get("same_person"):
+                continue
+            text = item.get("candidate") or item.get("suggest") or ""
+            adopt = item.get("adopt") or standard
+            if not isinstance(text, str) or not text:
+                rejected.append(f"{en_name}: 缺少写法")
+                continue
+            if text in candidates:
+                refs = candidates[text]["refs"]
+            else:
+                refs = [r for r in group["unresolved"] if text in r["cn"]]
+                if not refs:
+                    rejected.append(f"{en_name}: 「{text}」在证据行里找不到，丢弃")
+                    continue
+            accepted.setdefault(en_name, {})[text] = refs
+            allowed = {standard} | {t for t in accepted[en_name]}
+            if adopt not in allowed:
+                rejected.append(f"{en_name}: adopt「{adopt}」不在本组认可写法内")
+                continue
+            confidence = float(item.get("confidence") or 0)
+            if auto:
+                if confidence < min_confidence:
+                    pending.append(
+                        f"{en_name}: 「{text}」置信 {confidence:.2f} < {min_confidence}"
+                    )
+                    continue
+            elif not item.get("confirmed"):
+                pending.append(f"{en_name}: 「{text}」等待人工标 confirmed")
+                continue
+            apply_now.setdefault(en_name, []).append((text, adopt, refs))
+    return apply_now, pending, rejected
+
+
+def step5_build_apply(
+    groups_path, verdicts_path, out_path, auto=False, min_confidence=0.9
+):
+    """读 AI 裁决，核对证据，产出 apply 批次 JSON。
+
+    默认只放行裁决里显式 ``confirmed: true`` 的项；``--auto`` 改为按
+    ``confidence >= min_confidence`` 自动放行。两种模式都要求写法在证据行
+    里逐字出现。
+    """
+    groups_data = _read_json(groups_path)
+    if groups_data is None:
+        print(f"错误: 候选组文件不存在或不是合法 JSON: {groups_path}")
+        print("请先运行: python unify_name_translations.py --step zh-discover")
+        return 1
+    verdicts = _read_json(verdicts_path)
+    if verdicts is None:
+        print(f"错误: 裁决文件不存在或不是合法 JSON: {verdicts_path}")
+        print("把 zh-discover 产出的提示词交给模型，结果保存到该路径后重跑。")
+        return 1
+
+    groups = groups_data.get("groups", {})
+    apply_now, pending, rejected = _resolve_verdicts(
+        groups, verdicts, auto, min_confidence
+    )
+
+    edits = {}
+    unchanged = []
+    for en_name, items in apply_now.items():
+        standard = groups[en_name]["standard"]
+        longer = {standard} | {name for name, _adopt, _refs in items if len(name) > 0}
+        for text, adopt, refs in sorted(items, key=lambda x: -len(x[0])):
+            names = {n for n in longer if len(n) > len(text)}
+            for ref in refs:
+                key = (ref["file"], ref["line"])
+                record = edits.get(key)
+                if record is None:
+                    record = {
+                        "file": ref["file"],
+                        "line": ref["line"],
+                        "type": ref["type"],
+                        "orig": ref["orig"],
+                        "trans": ref["cn"],
+                    }
+                    if ref["type"] == "cd" and ref.get("char"):
+                        record["char"] = ref["char"]
+                    edits[key] = record
+                new_text, count = _replace_zh_variant(
+                    record["trans"], text, adopt, names
+                )
+                if count:
+                    record["trans"] = new_text
+                else:
+                    unchanged.append(f"{ref['file']}:L{ref['line']}「{text}」")
+
+    entries = [e for e in edits.values() if e["trans"]]
+    _write_json(out_path, entries)
+
+    print("\n" + "=" * 70)
+    print("  中文变体 → apply 批次")
+    print("=" * 70)
+    print(
+        f"  可落盘写法: {sum(len(v) for v in apply_now.values())} 个"
+        f"（涉及 {len(entries)} 行）"
+    )
+    if pending:
+        print(f"  待人工确认: {len(pending)} 项")
+        for line in pending[:10]:
+            print(f"    - {line}")
+    if rejected:
+        print(f"  核对驳回: {len(rejected)} 项")
+        for line in rejected[:10]:
+            print(f"    - {line}")
+    if unchanged:
+        print(f"  文本里未找到（可能已被改过）: {len(unchanged)} 处")
+        for line in unchanged[:5]:
+            print(f"    - {line}")
+    print(f"  批次文件: {out_path}")
+    if entries:
+        print("  回填:")
+        print(
+            f"    python autotranslate.py apply <tl_dir> --input {out_path} --overwrite"
+        )
+        print("  （apply 自带锚点三重匹配与 .bak 备份，回滚用 .bak 覆盖回原文件）")
+    print("=" * 70)
+    return 0
+
+
+# ═══════════════════════════════════════════════════════════════
 # CLI 入口
 # ═══════════════════════════════════════════════════════════════
 
 
 # ── --step 取值：编号与名称等价，编号保留兼容旧命令行 ──
-STEP_ALIASES = {"1": 1, "2": 2, "3": 3, "collect": 1, "classify": 2, "unify": 3}
+STEP_ALIASES = {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "collect": 1,
+    "classify": 2,
+    "unify": 3,
+    "4": 4,
+    "zh": 4,
+    "zh-discover": 4,
+    "5": 5,
+    "zh-apply": 5,
+}
 
 
 def normalize_step(value):
-    """--step 取值（编号或名称）归一成 1/2/3；None 表示跑全部三步。
+    """--step 取值（编号或名称）归一成 1~5；None 表示跑默认三步。
 
     非法取值由 argparse 的 choices 拦截，这里不重复报错。
     """
@@ -724,7 +1254,7 @@ Ren'Py 人名翻译统一脚本 — 三步流程: 收集 → 分类 → 统一
         type=str,
         choices=sorted(STEP_ALIASES),
         help="指定运行步骤：1/collect=收集, 2/classify=分类, 3/unify=统一"
-             "（编号与名称等价）。不指定则运行全部三步。",
+        "（编号与名称等价）。不指定则运行全部三步。",
     )
     parser.add_argument(
         "--glossary",
@@ -764,7 +1294,38 @@ Ren'Py 人名翻译统一脚本 — 三步流程: 收集 → 分类 → 统一
     parser.add_argument(
         "--rollback",
         action="store_true",
-        help="从备份恢复所有文件",
+        help="从备份恢复所有文件（Step 3 的英文变体替换）",
+    )
+    parser.add_argument(
+        "--groups",
+        default=None,
+        help="Step 4: 中文变体候选组 JSON（默认 <tl_dir>/.cache/name_zh_variants.json）",
+    )
+    parser.add_argument(
+        "--verdicts",
+        default=None,
+        help="Step 5: AI 裁决 JSON（默认 <tl_dir>/.cache/name_zh_variants_verdicts.json）",
+    )
+    parser.add_argument(
+        "--prompt",
+        default=None,
+        help="Step 4: 裁决提示词输出路径（默认 <tl_dir>/.cache/name_zh_variants_prompt.md）",
+    )
+    parser.add_argument(
+        "--apply-out",
+        default=None,
+        help="Step 5: apply 批次 JSON 输出路径（默认 <tl_dir>/.cache/name_zh_variants_apply.json）",
+    )
+    parser.add_argument(
+        "--auto",
+        action="store_true",
+        help="Step 5: 按置信度自动放行，不要求人工标 confirmed",
+    )
+    parser.add_argument(
+        "--min-confidence",
+        type=float,
+        default=0.9,
+        help="Step 5: --auto 的置信门槛（默认 0.9）",
     )
 
     args = parser.parse_args()
@@ -783,14 +1344,49 @@ Ren'Py 人名翻译统一脚本 — 三步流程: 收集 → 分类 → 统一
         return
 
     # ── 验证路径 ──
-    if args.step in (1, None) and not os.path.exists(glossary_path):
+    if args.step in (1, 4, None) and not os.path.exists(glossary_path):
         print(f"错误: 术语表文件不存在: {glossary_path}")
         sys.exit(1)
     if not os.path.exists(tl_dir):
         print(f"错误: 翻译目录不存在: {tl_dir}")
         sys.exit(1)
 
+    cache_dir = os.path.join(tl_dir, ".cache")
+    groups_path = (
+        os.path.abspath(args.groups)
+        if args.groups
+        else os.path.join(cache_dir, "name_zh_variants.json")
+    )
+    verdicts_path = (
+        os.path.abspath(args.verdicts)
+        if args.verdicts
+        else os.path.join(cache_dir, "name_zh_variants_verdicts.json")
+    )
+    prompt_path = (
+        os.path.abspath(args.prompt)
+        if args.prompt
+        else os.path.join(cache_dir, "name_zh_variants_prompt.md")
+    )
+    apply_out = (
+        os.path.abspath(args.apply_out)
+        if args.apply_out
+        else os.path.join(cache_dir, "name_zh_variants_apply.json")
+    )
+
     # ── 执行 ──
+    if args.step == 4:
+        os.makedirs(cache_dir, exist_ok=True)
+        _run_step4(glossary_path, tl_dir, groups_path, prompt_path)
+        return
+    if args.step == 5:
+        result = step5_build_apply(
+            groups_path,
+            verdicts_path,
+            apply_out,
+            auto=args.auto,
+            min_confidence=args.min_confidence,
+        )
+        sys.exit(result or 0)
     if args.step == 1:
         _run_step1(glossary_path, tl_dir, collection_path)
     elif args.step == 2:
@@ -804,9 +1400,11 @@ Ren'Py 人名翻译统一脚本 — 三步流程: 收集 → 分类 → 统一
         print("=" * 70)
         result = step1_collect(glossary_path, tl_dir, collection_path)
 
-        print(f"\n  收集完成: {result['total_files']} 个文件, "
-              f"{result['total_blocks']} 个翻译块, "
-              f"{result['total_name_refs']} 处角色名引用")
+        print(
+            f"\n  收集完成: {result['total_files']} 个文件, "
+            f"{result['total_blocks']} 个翻译块, "
+            f"{result['total_name_refs']} 处角色名引用"
+        )
         print(f"  收集结果: {collection_path}")
 
         print("\n" + "=" * 70)
@@ -836,6 +1434,47 @@ Ren'Py 人名翻译统一脚本 — 三步流程: 收集 → 分类 → 统一
             )
 
 
+def _run_step4(glossary_path, tl_dir, groups_path, prompt_path):
+    print("=" * 70)
+    print("  Step 4: 中文变体候选 — 确定性取证（不猜语义）")
+    print("=" * 70)
+    print(f"  术语表: {glossary_path}")
+    print(f"  翻译目录: {tl_dir}")
+
+    data = step4_discover_zh_variants(glossary_path, tl_dir, groups_path, prompt_path)
+    stats = data["stats"]
+    print(f"\n  扫描: {stats['files']} 个文件 / {stats['blocks']} 个翻译块")
+    print(
+        f"  需要判断的引用: {stats['name_refs_without_standard']} 处"
+        f"（既非标准译名也非英文原名）"
+    )
+
+    reviewable = 0
+    for en_name, group in data["groups"].items():
+        cands = [c for c in group["candidates"].values() if c["reviewable"]]
+        reviewable += len(cands)
+        if not cands and not group["unresolved"]:
+            continue
+        print(f"\n  {en_name} → {group['standard']}")
+        for cand in cands:
+            print(f"    候选「{cand['text']}」× {cand['count']}")
+        if group["unresolved"]:
+            print(
+                f"    未识别行: {len(group['unresolved'])} 处（零字符重叠的变体在这里）"
+            )
+
+    print(f"\n  候选组: {groups_path}")
+    print(f"  裁决提示词: {prompt_path}")
+    if not reviewable and not any(g["unresolved"] for g in data["groups"].values()):
+        print("\n  没有发现需要判断的写法。")
+        return
+    print("  下一步: 把提示词交给模型裁决，结果存为")
+    print(
+        f"    {os.path.join(os.path.dirname(groups_path), 'name_zh_variants_verdicts.json')}"
+    )
+    print("  然后: python unify_name_translations.py --step zh-apply")
+
+
 def _run_step1(glossary_path, tl_dir, collection_path):
     print("=" * 70)
     print("  Step 1: 收集 — 扫描翻译文件，记录角色名引用")
@@ -845,9 +1484,11 @@ def _run_step1(glossary_path, tl_dir, collection_path):
 
     result = step1_collect(glossary_path, tl_dir, collection_path)
 
-    print(f"\n  扫描完成: {result['total_files']} 个文件, "
-          f"{result['total_blocks']} 个翻译块, "
-          f"{result['total_name_refs']} 处角色名引用")
+    print(
+        f"\n  扫描完成: {result['total_files']} 个文件, "
+        f"{result['total_blocks']} 个翻译块, "
+        f"{result['total_name_refs']} 处角色名引用"
+    )
     print(f"  收集结果: {collection_path}")
     print(f"\n  下一步: python unify_name_translations.py --step classify")
 

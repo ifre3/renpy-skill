@@ -6,6 +6,7 @@
 
     python plan_batches.py --pool entries.json --tl <tl目录> \\
         [--candidates cand.json qcand.json] [--batch-size 200] \\
+        [--control-sample 20 --control-seed 42] \\
         -o <项目根>/.cache/polish/
 
 为什么需要这个脚本（2026-10-11，Dissonance 0.14 实测 44,387 条 say 条目）:
@@ -43,15 +44,22 @@ polish_state.json 维护批次状态」，但没有任何脚本产出它们—�
 - ``batch_NNN.json``      —— 锚点齐全，可直接进 merge_polish / apply
 - ``batch_NNN.prompt.md`` —— 每批自带角色表、禁改清单、术语表指向 + 连续剧本
 - ``polish_state.json``   —— 批次号 / file 范围 / 行数 / consumed，跨会话续跑
+- ``control_001.json`` / ``control_001.prompt.md`` —— 可选控制样本（--control-sample），
+  从候选同文件的非候选行里抽 N 条，用于对比改动率、估筛行漏检率；不进 batches 账本
 """
 
 import argparse
+import hashlib
 import io
 import json
 import os
+import random
 import re
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
+from allowlist import is_allowed, load_allowlist_set  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -62,6 +70,35 @@ else:  # pragma: no cover
 LABEL_RE = re.compile(r"^translate\s+\w+\s+([A-Za-z_][\w]*?)(?:_([0-9a-f]{8}))?\s*:\s*$")
 
 DEFAULT_BATCH_SIZE = 150
+DEFAULT_CONTROL_SEED = 42
+
+#: 按批自适应审稿力度（2026-11-29）。判据 = 批内带 hits 的条目里命中「书面词」的占比：
+#: 书面腔是段级问题，大片命中说明整段口吻都偏书面，逐行微调改不动，才放开整段重写；
+#: 零散命中只需防守式最小改动。阈值是初值，待项目实测校准；无 hits 信号一律 normal。
+INTENSITY_DENSE_RATIO = 0.6   # ≥ 此占比 → dense（整段重写口吻）
+INTENSITY_LOW_RATIO = 0.2     # ≤ 此占比 → low（只改真别扭行）
+INTENSITY_LEVELS = ("low", "normal", "dense")
+
+
+def classify_intensity(items):
+    """按批内书面词命中密度定审稿档位，返回 ``(level, diag)``。
+
+    只读取筛行器现成的 ``hits`` 标签（screen_suspicious 写入），不引入新数据源；
+    screen_quality 的无 hits 条目不计入分母。无任何 hits 信号时回 normal（不擅自改力度）。
+    diag 供账本/stdout 复盘，不进 prompt。
+    """
+    tagged = [e for e in items if isinstance(e.get("hits"), list)]
+    if not tagged:
+        return "normal", {"signal": "none"}
+    written = sum(1 for e in tagged
+                  if any(str(h).startswith("书面词") for h in e["hits"]))
+    ratio = written / len(tagged)
+    diag = {"ratio": round(ratio, 3), "written": written, "tagged": len(tagged)}
+    if ratio >= INTENSITY_DENSE_RATIO:
+        return "dense", diag
+    if ratio <= INTENSITY_LOW_RATIO:
+        return "low", diag
+    return "normal", diag
 
 #: 提示词里必须写死的禁改清单。来源：translation_polish.md 策略一步骤 3 +
 #: polish/README.md 实测注意（裸 % 在 safe_text=False 下直接崩溃）。
@@ -84,15 +121,16 @@ def load_scene_map(tl_dir):
     tl = Path(tl_dir)
     if not tl.is_dir():
         return out
-    for f in sorted(tl.glob("*.rpy")):
+    for f in sorted(tl.rglob("*.rpy")):
         try:
             lines = f.read_text(encoding="utf-8-sig", errors="replace").splitlines()
         except OSError:
             continue
+        rel = f.relative_to(tl).as_posix()
         for i, line in enumerate(lines, 1):
             m = LABEL_RE.match(line)
             if m:
-                out[(f.name, i)] = m.group(1)
+                out[(rel, i)] = m.group(1)
     return out
 
 
@@ -138,36 +176,156 @@ def build_scene_segments(entries):
     return segments
 
 
-def plan(segments, batch_size):
-    """把场景段装进批次：不劈开段，除非单段超过 batch_size。
+def plan(segments, batch_size, max_chars=None):
+    """把场景段装进批次：不劈开段，除非单段超限。
 
     超过上限的段按条切，且每个被切开的子批都标 ``split: true``
     （提示：本批与相邻批属于同一场景，术语与语气要一致）。
+
+    2026-11-23 新增 ``max_chars``（批内译文总字数预算）。固定 150 行的问题
+    是「行数」而不是「体量」在驱动开销：短对白批只占长批三分之一的 token。
+    给了预算就按体量装批（行数上限放宽到 ``batch_size*2`` 防单批过大），
+    段仍不劈开；单段自己超预算时按条切。``None`` 保持纯行数旧行为。
     """
     batches = []
-    cur, cur_scenes, cur_size = [], [], 0
-    for (_fname, scene), items in segments:
-        if cur and cur_size + len(items) > batch_size:
+    cur, cur_scenes, cur_size, cur_chars = [], [], 0, 0
+    hard_cap = batch_size * 2 if max_chars else batch_size
+
+    def _flush():
+        nonlocal cur, cur_scenes, cur_size, cur_chars
+        if cur:
             batches.append((cur, cur_scenes, False))
-            cur, cur_scenes, cur_size = [], [], 0
-        if len(items) > batch_size:
-            # 单场景本身超限：先收尾当前批，再按条切这个大段
-            if cur:
-                batches.append((cur, cur_scenes, False))
-                cur, cur_scenes, cur_size = [], [], 0
-            n_chunks = (len(items) + batch_size - 1) // batch_size
-            for i in range(0, len(items), batch_size):
-                chunk = items[i:i + batch_size]
-                # n_chunks > 1 表示本场景被切开，标记提示 AI 保持术语/语气一致
-                batches.append((chunk, [scene], n_chunks > 1))
+        cur, cur_scenes, cur_size, cur_chars = [], [], 0, 0
+
+    for (_fname, scene), items in segments:
+        seg_chars = sum(_char_weight(e) for e in items)
+        over_rows = cur and cur_size + len(items) > hard_cap
+        over_budget = (max_chars is not None and cur
+                       and cur_chars + seg_chars > max_chars)
+        if over_rows or over_budget:
+            _flush()
+        big = len(items) > hard_cap or (max_chars is not None and seg_chars > max_chars)
+        if big:
+            # 单场景本身超限：按条切成若干子批（行数与字数两个约束同时生效）
+            _flush()
+            chunks, chunk, chunk_chars = [], [], 0
+            for e in items:
+                w = _char_weight(e)
+                if chunk and (len(chunk) >= batch_size
+                              or (max_chars is not None
+                                  and chunk_chars + w > max_chars)):
+                    chunks.append(chunk)
+                    chunk, chunk_chars = [], 0
+                chunk.append(e)
+                chunk_chars += w
+            if chunk:
+                chunks.append(chunk)
+            for ch in chunks:
+                # len(chunks) > 1 表示本场景被切开，标记提示 AI 保持术语/语气一致
+                batches.append((ch, [scene], len(chunks) > 1))
         else:
             cur.extend(items)
             if scene not in cur_scenes:
                 cur_scenes.append(scene)
             cur_size += len(items)
-    if cur:
-        batches.append((cur, cur_scenes, False))
+            cur_chars += seg_chars
+    _flush()
     return batches
+
+
+def _char_weight(e):
+    """条目的体量权重：译文长度（按剧本块截断上限封顶，避免超长行独占预算）。"""
+    return min(len(e.get("trans") or ""), SCRIPT_MAX_CHARS)
+
+
+def file_digests(entries):
+    """按文件分组的条目指纹（file → sha1(行号+原文+译文)）。
+
+    增量续跑的判据：**文件内容没变 + 该文件的批次都已 consumed** → 这一轮
+    不必重排。全量重跑一个 4 万字项目时，靠它跳过已润过的章节。
+    """
+    buckets = {}
+    for e in entries:
+        buckets.setdefault(e.get("file"), []).append(
+            (e.get("line"), e.get("orig") or "", e.get("trans") or "")
+        )
+    out = {}
+    for fname, rows in buckets.items():
+        rows.sort()
+        h = hashlib.sha1()
+        for line, orig, trans in rows:
+            h.update(f"{line}\x1f{orig}\x1f{trans}\x1e".encode("utf-8"))
+        out[fname] = h.hexdigest()
+    return out
+
+
+def attach_context(entries, n=1):
+    """给条目补 ``ctx_prev`` / ``ctx_next``：同文件同场景相邻的 n 条译文。
+
+    候选模式（--candidates）只润可疑行，行与行在剧本里原本相连，筛行后
+    却成了散点——审稿者看不到「这句接上一句」，连贯性问题就判不出来。
+    上下文只作为参考文本嵌进候选行，**不进批次条目**（不扩大批次体积、
+    不产生新的回填锚点）。
+    """
+    if n <= 0:
+        return entries
+    for i, e in enumerate(entries):
+        prev_text, next_text = "", ""
+        for step in range(1, n + 1):
+            j = i - step
+            if j < 0:
+                break
+            o = entries[j]
+            if (o.get("file"), o.get("scene", "")) != (e.get("file"), e.get("scene", "")):
+                break
+            prev_text = (o.get("trans") or "").strip() or prev_text
+        for step in range(1, n + 1):
+            j = i + step
+            if j >= len(entries):
+                break
+            o = entries[j]
+            if (o.get("file"), o.get("scene", "")) != (e.get("file"), e.get("scene", "")):
+                break
+            next_text = (o.get("trans") or "").strip() or next_text
+        if prev_text:
+            e["ctx_prev"] = prev_text[:120]
+        if next_text:
+            e["ctx_next"] = next_text[:120]
+    return entries
+
+
+def _is_reviewable_entry(e):
+    """控制样本只抽有译文、非纯占位的行；空行/“...”没有审稿价值。"""
+    trans = (e.get("trans") or "").strip()
+    return bool(trans) and not set(trans) <= set(".… 　")
+
+
+def select_control_sample(entries, wanted=None, n=20, seed=DEFAULT_CONTROL_SEED):
+    """从候选同文件的非候选行里确定性抽 n 条，用于估计筛行漏检率。
+
+    控制样本不是批次：不进 ``polish_state.json`` 的 ``batches``，单独记在
+    ``control`` 键下。抽法按 (file,line) 排序后 ``random.Random(seed).sample``，
+    同种子同样本，便于跨轮比较；候选同文件限定让控制组与候选组同源，避免
+    拿「剧本区」的候选去对比「UI 区」的非候选。
+    """
+    if n <= 0:
+        return []
+    wanted = wanted or set()
+    scope_files = {f for f, _line in wanted} if wanted else None
+    pool = []
+    for e in entries:
+        key = (e.get("file"), e.get("line"))
+        if key in wanted:
+            continue
+        if scope_files is not None and e.get("file") not in scope_files:
+            continue
+        if not _is_reviewable_entry(e):
+            continue
+        pool.append(e)
+    pool.sort(key=lambda e: (e.get("file", ""), e.get("line", 0)))
+    picked = random.Random(seed).sample(pool, min(n, len(pool)))
+    picked.sort(key=lambda e: (e.get("file", ""), e.get("line", 0)))
+    return picked
 
 
 def _entry_for_apply(e, new_trans=None):
@@ -220,7 +378,7 @@ def _strip_markup(text):
     return re.sub(r"\[[^\]]*\]", "", text)
 
 
-def classify_entry(e):
+def classify_entry(e, allow=frozenset()):
     """判定该行是 Tier A（只看译文）还是 Tier B（须对照原文）。
 
     返回 ``("A", [])`` 或 ``("B", [信号, ...])``。
@@ -228,6 +386,10 @@ def classify_entry(e):
     分层依据：语病、语序、冗余、语气一律 Tier A——中文母语审稿人读译文就能判断；
     只有**语义、术语、完整性**存疑时才升级到 B，因为那正是「看译文硬改」会出事
     的地方。纯占位行（``...``）归 A 但无可审内容。
+
+    ``allow``（``shared/allowlist`` 的归一集合）里的外文专名是**刻意保留原文**：
+    残留全部命中白名单时，外文残留不再是升级信号（避免 MMORPG/FF14 这类
+    保留原文的专名把整批行误标成 Tier B）。
     """
     orig = e.get("orig") or ""
     trans = e.get("trans") or ""
@@ -235,7 +397,16 @@ def classify_entry(e):
         return "A", []
 
     natural = _strip_markup(trans)
-    reasons = [msg for pat, msg in TIER_B_RULES if pat.search(natural)]
+    reasons = []
+    for pat, msg in TIER_B_RULES:
+        if not pat.search(natural):
+            continue
+        if allow and msg.startswith("外文残留"):
+            left = [f for f in re.findall(r"[A-Za-z]{3,}", natural)
+                    if not is_allowed(f, allow)]
+            if not left:      # 残留全是刻意保留的专名
+                continue
+        reasons.append(msg)
 
     words = len(re.findall(r"[A-Za-z']+", orig))
     if words >= _EN_WORD_MIN:
@@ -251,7 +422,7 @@ def _one_line(text):
     return (text or "").replace("\\", "\\\\").replace("\n", "\\n")
 
 
-def _script_block(items):
+def _script_block(items, allow=frozenset()):
     """把条目渲染成连续剧本块，按 Tier 分层给料。
 
     Tier A（语病/语序/冗余/语气）—— 只给译文。这类问题中文母语读译文就能判断，
@@ -272,7 +443,7 @@ def _script_block(items):
             title = scene or "(无场景名)"
             out.append(f"### 场景：`{title}`")
         anchor = f"`{e['file']}:{e['line']}`"
-        tier, reasons = classify_entry(e)
+        tier, reasons = classify_entry(e, allow)
         orig = _one_line(e.get("orig"))
         trans = _one_line(e.get("trans"))
         if len(orig) > SCRIPT_MAX_CHARS:
@@ -281,6 +452,8 @@ def _script_block(items):
             trans = trans[:SCRIPT_MAX_CHARS] + "…"
         char = e.get("char") or ""
         who = char if char else "旁白"
+        prev_ctx = _one_line(e.get("ctx_prev"))
+        next_ctx = _one_line(e.get("ctx_next"))
         if tier == "B":
             out.append(f"{anchor} {who}：  ⚠ {reasons[0]}")
             out.append(f"  原：{orig}")
@@ -288,6 +461,11 @@ def _script_block(items):
         else:
             out.append(f"{anchor} {who}：")
             out.append(f"  {trans}")
+        # 候选模式的相邻台词：只作连贯性参考，不是待改行
+        if prev_ctx:
+            out.append(f"  ⤴ 前：{prev_ctx}")
+        if next_ctx:
+            out.append(f"  ⤵ 后：{next_ctx}")
     return out
 
 
@@ -304,8 +482,53 @@ def find_glossary(project_root):
     return None
 
 
+#: 风格卡注入上限（字符）。五条规则实测 200~400 字，超过说明用户把整份设定
+#: 书塞进来了——截断保住前五条，提示词里不留半截长文。
+STYLE_CARD_MAX_CHARS = 1200
+
+
+def find_style_card(*roots):
+    """探测项目风格卡 `<项目根>/.cache/style.md`（translation_workflow.md 第 1 节）。
+
+    风格是规则不是词条：称谓敬语 / 脏话强度 / 语体 / 成语与网络语 / 数字格式。
+    它回答的是「这个项目该口语到什么程度」——不进术语表（那是译名），也不进账本
+    （那是进度），但每批提示词都要带上，否则同一 agent 换项目会沿用上一轮的隐式
+    习惯：A 项目贵族腔、B 项目全口语，两边的默认判断互相污染。
+
+    2026-12-06 补：此前文档声称「每批提示词注入」，实际 render_prompt 没有任何
+    style 入口，风格卡只躺在文档里，语域跟随角色只能靠模型从上下文自己猜说话人。
+    """
+    for r in roots:
+        if not r:
+            continue
+        p = Path(r)
+        base = p if p.is_dir() else p.parent
+        for up in (base, base.parent, base.parent.parent):
+            cand = up / ".cache" / "style.md"
+            if cand.is_file():
+                return cand
+    return None
+
+
+def read_style_card(path):
+    """读风格卡正文，去掉空行噪音并截到上限；读不到返回 ``None``。"""
+    if not path:
+        return None
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig").strip()
+    except OSError:
+        return None
+    if not text:
+        return None
+    if len(text) > STYLE_CARD_MAX_CHARS:
+        text = text[:STYLE_CARD_MAX_CHARS].rstrip() + "\n…（风格卡超长，已截断）"
+    return text
+
+
 def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
-                  glossary_hint, context_hint=None):
+                  glossary_hint, context_hint=None, allow=frozenset(),
+                  tl_hint=None, intensity="normal", control=False,
+                  style_card=None):
     """生成一批的提示词：AI 拿到就能直接开工，不用再去翻流程文档。
 
     2026-10-18 从"机翻矫正表"改为"连续剧本审稿"。旧版把每行渲染成
@@ -322,7 +545,13 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
     设模板：需要时把本函数"标准"段手改为"大部分保持原样"即可。
     """
     lines = []
-    lines.append(f"# 审稿批次 {batch_no:03d}（{len(items)} 条）\n")
+    if control:
+        lines.append(f"# 审稿控制样本（{len(items)} 条）\n")
+        lines.append("> **控制样本**：这些行**没有**被筛行器选中，用于估计筛行漏检率。")
+        lines.append("> 请按与普通批次完全相同的标准判断；不要因为它们是控制样本就"
+                     "放宽或收紧。只输出真正需要改的行。\n")
+    else:
+        lines.append(f"# 审稿批次 {batch_no:03d}（{len(items)} 条）\n")
     if scenes:
         lines.append(f"涉及场景：{', '.join(scenes[:8])}"
                      + (f" 等 {len(scenes)} 个" if len(scenes) > 8 else ""))
@@ -340,18 +569,69 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
                  "**简体中文母语者写的**——流畅、自然、没有翻译腔。下面按场景给出"
                  "连续对白，请像读稿一样通读，判断哪里读着不像母语者写的。")
     lines.append("")
-    lines.append("**标准：读着别扭、不像母语者写的才改。**")
-    lines.append("- 不顺（语序生硬、词不达意、冗余、语气与角色不符、和前后句不连贯）"
-                 "→ 主动改：语序重组、增删连接词、拆分过长的句子都可以。")
-    lines.append("- 已经顺、像母语者写的 → **保持原样**，不要为了文采去动它。")
-    lines.append("- 逐句找茬式改写会让通顺的句子变差——这是润色的头号副作用。")
+    level = intensity if intensity in INTENSITY_LEVELS else "normal"
+    if level == "dense":
+        lines.append("**标准（本批翻译腔密集）**：这批里大片句子带着同一种书面/翻译腔，"
+                     "是**段级问题**——逐行微调改不动整段口吻，允许按场景**整段重写**"
+                     "措辞与语序，让它读起来是自然口语。")
+        lines.append("- 放开的是「改多少」，不是「能不能改语义」：语义方向、剧情信息、"
+                     "术语、角色语域、只做一轮的底线**全部不变**。")
+    elif level == "low":
+        lines.append("**标准（本批仅零星疑点）**：大部分句子是好的，**保持原样**；"
+                     "只改确实读着别扭的少数行，拿不准就不改。")
+        lines.append("- 这是防守式最小改动档，宁可少改——禁止为了「显得在干活」而凑改动。")
+    else:
+        lines.append("**标准：读着别扭、不像母语者写的才改。**")
+        lines.append("- 不顺（语序生硬、词不达意、冗余、语气与角色不符、和前后句不连贯）"
+                     "→ 主动改：语序重组、增删连接词、拆分过长的句子都可以。")
+        lines.append("- 已经顺、像母语者写的 → **保持原样**，不要为了文采去动它。")
+        lines.append("- 逐句找茬式改写会让通顺的句子变差——这是润色的头号副作用。")
+    if style_card:
+        lines.append("")
+        lines.append("## 风格卡（本项目硬规则，压过下面的默认判断）")
+        lines.append("以下是用户为本项目定下的文风规则。与下面「默认口语化」等默认判断"
+                     "冲突时**以本卡为准**，尤其是「语体」「称谓与敬语」两条——"
+                     "本卡说了算，不要用通用口味覆盖它：")
+        lines.append("")
+        lines.append(style_card.strip())
+        lines.append("")
+    lines.append("- **语义方向不得翻转**：主动↔被动、肯定↔否定、主语/施受对象"
+                  "必须与旧译文一致——旧译文措辞可以别扭，语义方向默认是对的。")
+    lines.append("- **默认口语化**：台词和旁白都优先按口语翻译，语气词/短句是味道，不要抹掉；"
+                  "不要把口语台词写得文绉绉（“随即/不禁/顿时”这类没必要的书面词、四字格堆叠、"
+                  "顺滑化改写都算）；原文本身书面（正式文书、系统文案）才跟随书面语体，不算文绉绉。")
+    lines.append("- 例：『随即』→『马上』；『进行确认』→『确认』；"
+                  "『对于…来说』→『对…来说』；『值得注意的是』→直接删。")
+    lines.append("- **语域跟随角色**：口语化是对白的默认基调，不是一刀切。教授、贵族、"
+                  "官僚、古人等角色，或书信/独白/正式文书语境，本就该用书面语——命中"
+                  "书面词候选也应判「不用改」，看说话人是谁、什么场合，别机械改口语。")
+    lines.append("- **口语化 ≠ 网络梗**：用自然的日常口语，不要改用短视频热词、弹幕腔、"
+                  "时下流行梗（游戏是长线产品，梗过期很快，两年后就尬）。")
+    lines.append("- **习语不逐字直译**：英语习语/俚语/口语套话（so what are we thinking、"
+                  "gets the better of you、no promises 这类）必须对照原意意译成等效中文说法；"
+                  "逐字硬翻产出的是「语法通顺但语境错位」的句子——中文侧读着顺，筛行器抓不到，"
+                  "最容易漏改，遇到口语套话多想一层它在说什么。")
+    lines.append("- **隐含信息不显化**：原文靠语气、反问、省略、反讽让读者自己判断的，"
+                  "不要改成明说；作者故意留的模糊不要锁定成单一解读；双关先想等效重造，"
+                  "实在不行在同场景别行补偿，不要只译一层意思。也不加原文没有的情绪点评。")
+    lines.append("- **不要 AI 套话**：删掉「此外/至关重要/值得注意的是/总的来说/由此可见」"
+                  "这类衔接与总结；不要「不仅…而且…」「不是…而是…」的空排比；不要给普通"
+                  "动作加「深刻/极大/充分」这类副词。句子长短可以不齐，不必每句都写完整主谓。")
+    guard = ("- **语义敏感改动先读原文**：要改写方向、方位、施受、肯否、指代相关"
+             "的措辞，或怀疑语义本身有错时，先到 tl 文件读该行上方 `#` 注释里的"
+             "英文原文核对再动笔；无把握就跳过，语义兜底交给轮末全量审计。")
+    if tl_hint:
+        guard += f"tl 根目录：`{tl_hint}`。"
+    lines.append(guard)
     lines.append("- **只做一轮**：通读完全批后一次性输出，不要反复推敲旧译文。")
     lines.append("禁止增删剧情信息（不要加原文没有的细节，也不要丢原文有的）。\n")
     lines.append("## 怎么读这批")
     lines.append("每条只给**译文**——语病、语序、冗余、语气这类问题，读中文就能判断。")
     lines.append("标了 `⚠` 的那几条额外给了**原文**：它们有外文残留或长度异常，"
                  "属于语义与完整性问题，**必须对照原文改，不要猜**。")
-    lines.append("没标 `⚠` 的行若你觉得信息不足以判断，就跳过它，不要硬改。\n")
+    lines.append("没标 `⚠` 的行若你觉得信息不足以判断，就跳过它，不要硬改。")
+    lines.append("行尾带 `⤴ 前` / `⤵ 后` 的是**上下文台词**（相邻行，不是本批待改行）："
+                 "只用来判断这句接得顺不顺，**不要**给上下文行产出改动。\n")
     lines.append("## 可以做的")
     lines.append("- 让别扭的句子自然、符合中文口语")
     lines.append("- 让语气贴合说话人（角色性格、身份、亲疏远近）")
@@ -371,6 +651,8 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
         lines.append("## 前批已定术语（本批必须沿用）")
         for term in prev_terms:
             lines.append(f"- {term}")
+        lines.append("以上是**切批时点的快照**，可能与项目术语正本有出入：冲突时以"
+                     "正本为准（术语表/翻译结果.md），不要照抄过时条目。")
         lines.append("")
     if glossary_hint:
         lines.append("## 术语一致性")
@@ -391,12 +673,14 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
     lines.append("}")
     lines.append("```")
     lines.append("")
-    lines.append(f"共 {len(items)} 条待读。回填走 `merge_polish.py` → "
-                 "`autotranslate.py apply --overwrite`（先 --dry-run）。")
+    lines.append(f"共 {len(items)} 条待读。**你只产出 fixes.json**——结构门"
+                 "（merge_polish）→ 语义抽检（review_fixes）→ 回填（apply）→ 账本，"
+                 "全部由分发者统一执行。不要自己跑 apply、不要改账本、不要动 tl 文件，"
+                 "也不需要读技能文档：本 prompt 已含全部所需指令。")
     lines.append("")
     lines.append("## 剧本")
     lines.append("")
-    lines.extend(_script_block(items))
+    lines.extend(_script_block(items, allow))
     return "\n".join(lines) + "\n"
 
 
@@ -416,7 +700,26 @@ def main():
     ap.add_argument("-o", "--out", required=True, help="输出目录（建议 <项目根>/.cache/polish/）")
     ap.add_argument("--glossary",
                     help="术语表路径，写进提示词（默认按 术语表.xlsx > 翻译结果.md 探测项目根）")
+    ap.add_argument("--style",
+                    help="风格卡路径（translation_workflow.md 第 1 节的文风规则）；"
+                         "不给则从输出目录/条目池/tl 向上探测 <项目根>/.cache/style.md，"
+                         "命中即整段注入每批提示词（语体/称谓/脏话强度由此决定）")
     ap.add_argument("--reset", action="store_true", help="忽略账本重排（会覆盖已产出批次）")
+    ap.add_argument("--max-chars", type=int, default=None, metavar="N",
+                    help="批内译文总字数预算：按体量装批，短批自动扩到更多行。"
+                         "不给则维持纯行数（150）")
+    ap.add_argument("--context-lines", type=int, default=1, metavar="N",
+                    help="候选模式下每条待改行附前后 N 条相邻台词作连贯参考（0 关闭）")
+    ap.add_argument("--control-sample", type=int, default=0, metavar="N",
+                    help="从候选同文件的非候选行里抽 N 条做控制样本，"
+                         "估计筛行漏检率（0 关闭；需配合 --candidates）")
+    ap.add_argument("--control-seed", type=int, default=DEFAULT_CONTROL_SEED,
+                    help="控制样本抽样种子（默认 42；同种子同样本）")
+    ap.add_argument("--glossary-allow", default=None, metavar="PATH",
+                    help="免检白名单：刻意保留原文的专名不算外文残留（不升级 Tier B）。"
+                         "默认从 tl/条目池/输出目录向上探测 .cache/glossary_allowlist.*")
+    ap.add_argument("--no-skip-unchanged", action="store_true",
+                    help="关闭增量续跑：默认跳过「内容未变、且批次已全部 consumed」的文件")
     args = ap.parse_args()
 
     entries = json.loads(Path(args.pool).read_text(encoding="utf-8-sig"))
@@ -424,37 +727,7 @@ def main():
         print("[ERROR] 条目池顶层必须是数组")
         return 2
 
-    # ── 候选行筛选（唯一入口：--candidates 传筛行器产物；不传则润整个池）──
-    if args.candidates:
-        wanted = set()
-        for c in args.candidates:
-            p = Path(c)
-            if not p.is_file():
-                print(f"[WARN] 筛行结果不存在，跳过: {c}")
-                continue
-            for item in json.loads(p.read_text(encoding="utf-8-sig")):
-                wanted.add((item.get("file"), item.get("line")))
-        before = len(entries)
-        entries = [e for e in entries if (e.get("file"), e.get("line")) in wanted]
-        print(f"筛行后 {len(entries)} 条（池里共 {before} 条）")
-
-    if not entries:
-        print("[ERROR] 没有待润色条目")
-        return 1
-
-    # Tier A/B 分层：Tier B 才有原文，Tier A 只给译文。分层统计先打出来，
-    # 让调用方知道这批里有多少行是"必须对照原文"的。
-    tier_b = [e for e in entries if classify_entry(e)[0] == "B"]
-    if tier_b:
-        print(f"分层：Tier B（须对照原文）{len(tier_b)} / {len(entries)} 条 "
-              f"({len(tier_b)/len(entries)*100:.1f}%)")
-    if args.tier_report:
-        Path(args.tier_report).write_text(json.dumps(
-            [{"file": e["file"], "line": e["line"], "reasons": classify_entry(e)[1],
-              "orig": e.get("orig", ""), "trans": e.get("trans", "")}
-             for e in tier_b], ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"Tier B 清单 -> {args.tier_report}")
-
+    # 场景与顺序先补齐：候选模式的上下文要从整池取相邻台词
     scene_map = load_scene_map(args.tl) if args.tl else {}
     if args.tl and not scene_map:
         print(f"[WARN] {args.tl} 里没解析到 translate 块，降级为按文件顺序切批")
@@ -462,17 +735,108 @@ def main():
     # 保序：先按文件、再按行号，保证同场景连续
     entries.sort(key=lambda e: (e.get("file", ""), e.get("line", 0)))
 
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    state = {"batches": [], "version": 1} if args.reset else load_state(out)
+
+    # ── 增量续跑：文件内容未变 + 该文件的批次都已 consumed → 本轮不重排 ──
+    # 全量重跑一个 4 万字项目时，靠它跳过已经润过的章节（改一章不必重切全书）。
+    digests = file_digests(entries)
+    skipped_files = set()
+    if state.get("files") and not args.no_skip_unchanged:
+        pending = {f for b in state.get("batches", [])
+                   if not b.get("consumed") for f in b.get("files", [])}
+        skipped_files = {f for f, h in digests.items()
+                         if (state["files"] or {}).get(f) == h and f not in pending}
+        if skipped_files:
+            entries = [e for e in entries if e.get("file") not in skipped_files]
+            print(f"增量：跳过 {len(skipped_files)} 个未变更且已完成的文件")
+
+    full_entries = entries  # 上下文取整池（含未被筛中的邻居台词）
+
+    # ── 候选行筛选（唯一入口：--candidates 传筛行器产物；不传则润整个池）──
+    wanted = set()
+    cand_hits = {}   # (file,line) → hits 列表，供按批分档（见 classify_intensity）
+    if args.candidates:
+        for c in args.candidates:
+            p = Path(c)
+            if not p.is_file():
+                print(f"[WARN] 筛行结果不存在，跳过: {c}")
+                continue
+            for item in json.loads(p.read_text(encoding="utf-8-sig")):
+                key = (item.get("file"), item.get("line"))
+                wanted.add(key)
+                if item.get("hits"):
+                    cand_hits.setdefault(key, []).extend(item["hits"])
+        # 已消费批次的「逐行锚点」必须从候选里剔除：批级按 first_file/first_line
+        # 去重挡不住行级重叠，重筛后同一条候选会再次进批，等于重润。
+        # 2026-11-30 FriendshipClub 实测：1,569 条候选里 197 条是已消费行。
+        consumed_keys = set()
+        for b in state.get("batches", []):
+            if not b.get("consumed"):
+                continue
+            bp = Path(b.get("json") or "")
+            if not bp.is_absolute():
+                bp = out / bp
+            if bp.is_file():
+                for x in json.loads(bp.read_text(encoding="utf-8-sig")):
+                    consumed_keys.add((x.get("file"), x.get("line")))
+        if consumed_keys:
+            before_dedupe = len(wanted)
+            wanted -= consumed_keys
+            print(f"剔除已消费锚点 {before_dedupe - len(wanted)} 条"
+                  f"（候选 {before_dedupe} → {len(wanted)}）")
+        before = len(entries)
+        entries = [e for e in entries if (e.get("file"), e.get("line")) in wanted]
+        # 把筛行器的命中标签合并回条目：分档只读 hits，不进 _entry_for_apply 锚点
+        for e in entries:
+            h = cand_hits.get((e.get("file"), e.get("line")))
+            if h:
+                e["hits"] = h
+        print(f"筛行后 {len(entries)} 条（池里共 {before} 条）")
+        # 上下文：候选行在剧本里是散点，补上前后邻句才能判断连贯
+        if args.context_lines > 0:
+            attach_context(full_entries, args.context_lines)
+
+    if not entries:
+        if skipped_files:
+            print("全部章节内容未变且已润完，无新增批次。")
+            return 0
+        print("[ERROR] 没有待润色条目")
+        return 1
+
+    # ── 免检白名单（显式优先；否则从输出目录/tl/池向上探测项目根）──
+    allow_roots = [out.parent, Path(args.pool).resolve()]
+    if args.tl:
+        allow_roots.append(Path(args.tl).resolve())
+    if args.glossary_allow:
+        allow_roots.append(args.glossary_allow)
+    allow, allow_path = load_allowlist_set(*allow_roots)
+    if allow_path:
+        print(f"免检白名单: {allow_path}（{len(allow)} 条）")
+
+    # Tier A/B 分层：Tier B 才有原文，Tier A 只给译文。分层统计先打出来，
+    # 让调用方知道这批里有多少行是"必须对照原文"的。
+    tier_b = [e for e in entries if classify_entry(e, allow)[0] == "B"]
+    if tier_b:
+        print(f"分层：Tier B（须对照原文）{len(tier_b)} / {len(entries)} 条 "
+              f"({len(tier_b)/len(entries)*100:.1f}%)")
+    if args.tier_report:
+        Path(args.tier_report).write_text(json.dumps(
+            [{"file": e["file"], "line": e["line"],
+              "reasons": classify_entry(e, allow)[1],
+              "orig": e.get("orig", ""), "trans": e.get("trans", "")}
+             for e in tier_b], ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"Tier B 清单 -> {args.tier_report}")
+
     segments = build_scene_segments(entries)
     if args.skip_placeholders:
         segments = [(k, [e for e in items
                          if not set((e.get("trans") or "").strip()) <= set(".… 　")])
                     for k, items in segments]
         segments = [(k, items) for k, items in segments if items]
-    batches = plan(segments, args.batch_size)
+    batches = plan(segments, args.batch_size, args.max_chars)
 
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    state = {"batches": [], "version": 1} if args.reset else load_state(out)
     # 账本只保留「已 consumed」的批：重跑时未消费的批会被重排（条目集合可能
     # 因为筛行结果变化而变了），已消费的按首条目锚点去重，不再产出。
     # 编号在保留下来的批之后顺延，保证批次号与 JSON 文件名一一对应。
@@ -495,6 +859,21 @@ def main():
         else:
             print(f"术语表: {glossary_hint}")
 
+    # ── 风格卡：显式 --style 优先，否则探测 <项目根>/.cache/style.md ──
+    # 风格卡决定「本项目该口语到什么程度」，比术语表更影响口吻：缺少它时，
+    # 「语域跟随角色」只能靠模型从上下文自己认说话人（教授也会被改成学生腔）。
+    if args.style and not Path(args.style).is_file():
+        print(f"[ERROR] --style 指向的文件不存在：{args.style}")
+        return 2
+    style_path = Path(args.style) if args.style else find_style_card(
+        out, out.parent, Path(args.pool), args.tl)
+    style_card = read_style_card(style_path)
+    if style_card:
+        print(f"风格卡: {style_path}（{len(style_card)} 字，注入每批提示词）")
+    else:
+        print("[WARN] 未找到风格卡 <项目根>/.cache/style.md：语体/称谓/脏话强度只能"
+              "靠 prompt 默认判断（5 条约 1 分钟可定，见 translation_workflow.md 第 1 节）")
+
     # 跨批术语：前批回写进账本 new_terms 的术语要带进后续提示词，否则术语会漂。
     prev_terms = []
     for b in state.get("batches", []):
@@ -515,6 +894,9 @@ def main():
             break
     if context_hint:
         print(f"全局上下文: {context_hint}")
+    else:
+        print("[WARN] 未找到 context.md（translation_polish.md §9 第 2 步的全书"
+              "章节核心）：批次 prompt 将缺少全局语境，建议先产出再切批")
 
     for items, scenes, split in batches:
         first = items[0]
@@ -536,9 +918,12 @@ def main():
         chars = sorted(counts.items(), key=lambda kv: -kv[1])
 
         files = sorted({e["file"] for e in items})
+        level, intensity_diag = classify_intensity(items)
         (out / f"{stem}.prompt.md").write_text(
             render_prompt(no, items, scenes, split, chars, prev_terms,
-                          glossary_hint, context_hint),
+                          glossary_hint, context_hint, allow,
+                          tl_hint=str(args.tl) if args.tl else None,
+                          intensity=level, style_card=style_card),
             encoding="utf-8")
 
         state.setdefault("batches", []).append({
@@ -549,6 +934,8 @@ def main():
             "files": files,
             "scenes": scenes,
             "split": bool(split),
+            "intensity": level,
+            "intensity_diag": intensity_diag,
             "first_file": first.get("file"),
             "first_line": first.get("line"),
             "consumed": False,
@@ -556,6 +943,59 @@ def main():
         })
         written += 1
 
+    # ── 控制样本：从候选同文件的非候选行里抽 N 条，估计筛行漏检率 ──
+    # 控制样本不进 batches 账本（不影响批号/consumed），单独记 control；
+    # 它用于和候选批的改动率对比，不改变本轮实际回填批次。
+    if args.control_sample > 0:
+        if not args.candidates:
+            print("[WARN] --control-sample 需要配合 --candidates："
+                  "没有候选池就没有“非候选”对照，已跳过")
+        elif state.get("control") and not args.reset:
+            print(f"控制样本已存在，跳过：{state['control'].get('json')}"
+                  "（--reset 可重抽）")
+        else:
+            if not wanted:
+                print("[WARN] 候选池为空，控制样本退化为全池抽样（仅供粗估）")
+            control = select_control_sample(full_entries, wanted,
+                                            args.control_sample, args.control_seed)
+            if not control:
+                print("[WARN] 控制样本为空：候选同文件里没有可用的非候选行")
+            else:
+                stem = "control_001"
+                (out / f"{stem}.json").write_text(
+                    json.dumps([_entry_for_apply(e) for e in control],
+                               ensure_ascii=False, indent=1),
+                    encoding="utf-8")
+                ccounts = {}
+                for e in control:
+                    if e.get("char"):
+                        ccounts[e["char"]] = ccounts.get(e["char"], 0) + 1
+                cchars = sorted(ccounts.items(), key=lambda kv: -kv[1])
+                cscenes = []
+                for e in control:
+                    scene = e.get("scene", "")
+                    if scene and scene not in cscenes:
+                        cscenes.append(scene)
+                (out / f"{stem}.prompt.md").write_text(
+                    render_prompt(0, control, cscenes, False, cchars, prev_terms,
+                                  glossary_hint, context_hint, allow,
+                                  tl_hint=str(args.tl) if args.tl else None,
+                                  intensity="normal", control=True,
+                                  style_card=style_card),
+                    encoding="utf-8")
+                state["control"] = {
+                    "json": f"{stem}.json",
+                    "prompt": f"{stem}.prompt.md",
+                    "count": len(control),
+                    "files": sorted({e["file"] for e in control}),
+                    "seed": args.control_seed,
+                    "scope_files": sorted({f for f, _line in wanted}),
+                    "consumed": False,
+                }
+                print(f"控制样本 {len(control)} 条 -> {out / (stem + '.json')}")
+
+    state["files"] = digests
+    state["style_card"] = str(style_path) if style_card else None
     (out / "polish_state.json").write_text(
         json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
 
@@ -570,6 +1010,11 @@ def main():
           "--input polish_batch.json --overwrite --dry-run")
     print("  4. 核对 SKIP 数后去掉 --dry-run 实写（自动 .bak）")
     print("  5. 把该批在 polish_state.json 里标 consumed=true，再跑下一批")
+    if state.get("control"):
+        print("\n控制样本审计（与任一候选批对比改动率）：")
+        print("  python review_fixes.py --audit --pool control_001.json "
+              "--fixes control_fixes.json --compare-pool batch_NNN.json "
+              "--compare-fixes fixes_NNN.json")
     return 0
 
 

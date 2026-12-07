@@ -4,6 +4,7 @@
 检测 Ren'Py screen 语言中 UI 显示文本的翻译状况。
 
 覆盖: textbutton / text / label / button / show text / text f-string
+      + init python 里的数据字面长文（dict/list 中的英文正文）
 
 【⚠ 源码验证关键发现 — Ren'Py 8.5.3】
 Ren'Py 的 translation/scanstrings.py 会自动捕获 screen 中的纯字面字符串
@@ -155,6 +156,72 @@ def check_fstring_text(lines, rel):
     return results
 
 
+# ── init python 数据字面长文 ────────────────────────────────────────────────
+# 2026-12-06 AfterDark 实测盲区：`bio_data = {"Autumn": {"Description": "Your
+# adopted sister with a tomboyish personality..."}}` 由 screen 循环渲染，玩家
+# 点角色资料就看到 112 行英文；它既不在 say 里，也没有 text 语句，ui/untranslated
+# /tlcoverage 三项全绿。这类文本**只能**在渲染处 `_()`，init 里的 `_()` 在语言
+# 设定前求值，等于不翻（见 check_translation_misuse 的同类坑）。
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_ASSET_TAIL = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".ogg", ".mp3", ".wav",
+               ".ttf", ".otf", ".mp4", ".webm", ".rpy", ".json")
+_KEYVAL_RE = re.compile(
+    r'^\s*(?:"([^"]{1,40})"|\'([^\']{1,40})\')\s*:\s*'
+    r'(?:"([^"]{20,})"|\'([^\']{20,})\')\s*[,}]?\s*[,}]?\s*$'
+)
+_BARE_STR_RE = re.compile(r'^\s*(?:"([^"]{20,})"|\'([^\']{20,})\')\s*[,}]?\s*$')
+
+
+def _is_prose(value, min_words=3):
+    """英文正文判据：够长、有空格、不是路径/资源名。"""
+    v = value.strip()
+    if not v or _CJK_RE.search(v):
+        return False
+    low = v.lower()
+    if any(low.endswith(t) for t in _ASSET_TAIL):
+        return False
+    if "\\" in v or "/" in v:
+        return False
+    return " " in v and len(re.findall(r"[A-Za-z]{2,}", v)) >= min_words
+
+
+def check_python_literals(lines, rel):
+    """扫 `init python:` 块里的数据长文（dict 值 / 列表字符串）。
+
+    只报不改：这些串是否玩家可见取决于有没有被 screen 渲染，工具判不了，
+    所以归 INFO，不进「未翻译」计数、不影响退出码。
+    """
+    results = []
+    block_indent = None
+    for no, line in enumerate(lines, 1):
+        s = line.strip()
+        indent = len(line) - len(line.lstrip())
+        if re.match(r"^init\s+(-?\d+\s+)?python\b", s) or s == "init python:":
+            block_indent = indent
+            continue
+        if block_indent is not None:
+            if s and indent <= block_indent:
+                block_indent = None
+            else:
+                if s.startswith("#"):
+                    continue
+                m = _KEYVAL_RE.match(line)
+                if m:
+                    key = m.group(1) or m.group(2)
+                    val = m.group(3) or m.group(4)
+                    if _is_prose(val):
+                        results.append({"line": no, "file": rel,
+                                        "text": f"{key}: {val[:48]}…"})
+                    continue
+                m = _BARE_STR_RE.match(line)
+                if m:
+                    val = m.group(1) or m.group(2)
+                    if _is_prose(val, min_words=5):
+                        results.append({"line": no, "file": rel,
+                                        "text": val[:48] + "…"})
+    return results
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="检测 Ren'Py UI 显示文本翻译状况（区分纯字面/拼接）"
@@ -182,6 +249,7 @@ def main():
 
     ui_bug, ui_info = [], []
     st_results, fstr_results = [], []
+    py_results = []
 
     for fpath in files:
         try:
@@ -196,6 +264,7 @@ def main():
         ui_info.extend(i)
         st_results.extend(check_showtext(lines, rel))
         fstr_results.extend(check_fstring_text(lines, rel))
+        py_results.extend(check_python_literals(lines, rel))
 
     # ── 输出 ──
     print("=" * 60)
@@ -218,6 +287,11 @@ def main():
     print("=" * 60)
     print_items(ui_info, trans, "纯字面文本 (自动处理)", severity="info")
 
+    print("\n" + "=" * 60)
+    print(yellow("  [ INFO ] init python 数据长文 — 只能在渲染处 _()"))
+    print("=" * 60)
+    print_items(py_results, trans, "Python 数据长文 (资料/说明文本)", severity="info")
+
     total_bug = len(ui_bug) + len(fstr_results)
     total_warn = len(st_results)
     total_info = len(ui_info)
@@ -235,6 +309,10 @@ def main():
         f"  |  INFO {total_info}"
     )
     print(f"未翻译: {red(str(uncovered))} 条")
+    if py_results:
+        print(f"另有 Python 数据长文 {len(py_results)} 条（不计入上表与退出码："
+              "是否玩家可见取决于渲染处，需人工确认；补法是在 screen 里 _()，"
+              "init 里的 _() 在语言设定前求值、等于不翻）")
     return 1 if total_bug or uncovered else 0
 
 

@@ -10,7 +10,7 @@
 - 【通用 24】`renpy-tools-cli` `tl_check` `check_charname_translation` `check_translation_integrity` `check_untranslated` `check_tl_coverage`(2026-10-25 新增：源↔tl 文件覆盖对照，untranslated 只扫 tl 内部、看不见源脚本没译文文件的缺口) `fix_translation_comments` `patch_renpy_say`(机制) `add_performance_panel` `patch_android_tablet` `remove_translated` `setup_i18n` `unrpyc` `check_auto_trans` `check_crash_risks` `check_duplicate_translations` `check_label_issues` `check_translation_misuse` `check_type_safety` `check_ui_text` `lint_check` `make_glossary` `analyze` `check_assets` `sdk_common` —— 直接用。
 - 【半通用 13】`linear_mode` `unify_name_translations` `autotranslate` `sync_namebox_translation` `add_fonts` `switch_default_language` `fix_lang_button` `check_func_text` `check_button_missing_translation` `lint_report` `lint_rpy` `optimize_assets` `urm_install`
 - 【专用 8】`fix_missing_tags` `setup_fonts` `extract_say`+`merge_polish`+`screen_suspicious`（润色组三件套，作为管线整体使用）`direct_polish`（无 API 规则层机翻矫正）`screen_quality`（硬性质筛行，配合 screen_suspicious）`plan_batches`（润色切批+剧本提示词）`check_payload`（引流/汉化载荷只读检测）
-- 【基础设施】`shared/backup.py`(幂等 .bak+原子写, fail-closed) `shared/rpy_syntax.py` `checks/common.py` `polish/_say_parse.py`(rpy_syntax 适配器)
+- 【基础设施】`shared/backup.py`(幂等 .bak+原子写, fail-closed) `shared/rpy_syntax.py` `shared/allowlist.py`(免检白名单单一出处，四工具共用) `shared/generic_terms.py`(中文变体预过滤词表) `checks/common.py` `polish/_say_parse.py`(rpy_syntax 适配器)
 
 ### 新补登条目的边界
 
@@ -23,16 +23,16 @@
 | `urm_install.py` | URM 安装/卸载/体检。**不下载**（第三方 URL 会漂移，代用户下是替它决定往游戏目录放可执行代码）；安装前门界：引擎 ≥6.99.14 + 非加密 .rpa（不满足直接拒绝）；卸载靠 `.urm_installed.json` 签名精确回滚，**绝不删未签名的文件**（用户手工放的 .rpy 会保留并提示）；URM 是 `.rpa` 而非 `.rpy`，别按 .rpy 方式处理 | 用户自行下载后 `--rpa <路径> --apply`；装上后游戏内按空格验证（quickmenu 齿轮图标）；**解不了画廊**（判据走 `_seen_ever`），开画廊用 unlock_patches.md |
 | `setup_fonts.py` | 生成的配置要跟 `add_fonts.py` 的注入路径配套，两套并存易打架 | 新项目走 `setup_i18n.py --font-mode`，老项目已注入字体就别再跑 detect/config |
 | `polish/` 三件套 | `extract_say` / `merge_polish` / `screen_suspicious` 是一条管线的三段，单跑任一段无意义；`screen_suspicious` 的 RULES 只覆盖常见翻译腔 | 整条跑；RULES 按项目文风增删 |
-| `linear_mode.py` | 1003 行，三种模式（见下表），`modify` 只认 `get_event_list` + `Event(id=)` 事件表 | 先 `analyze` 再选方式 |
+| `linear_mode.py` | 1104 行，三种模式（见下表），`modify` 只认 `get_event_list` + `Event(id=)` 事件表；`add` 检测到游戏已有线性机制时拒绝生成（`--force` 可越过） | 先 `analyze` 再选方式；输出是**半成品骨架**，`LM_STORY/LM_GATES` 必须人工定稿（生成器判断不了叙事结构） |
 
 ## 半通用条目的保守经验
 
 | 工具 | 边界 | 保守做法 |
 |------|------|----------|
-| `linear_mode.py`（1003 行，三种模式）| **剧本门控（经验做法，未内置脚本）**：把路由标签 if/jump 链简化成「totaldays 达标 && 本天未播」写回剧本（FriendshipClub 式节点门控，需授权改原文件；条件简化会丢弃前置 flag → 剧情连续性可能有小跳跃）。**悬浮补丁（linear_mode.py add）**：单开关 + 回调顶层重定向；菜单仍需手点、repeatable 长对话场景不跳。**modify 专用**：只认 `get_event_list` + `Event(id=)` 事件表（LostInYou 自有机制）。add 的场景推导含 LostInYou 式桩标签与 `script.rpy` 命名假设（`--min-says/--include/--exclude/--list` 校正） | 先 `analyze` 再选方式；路由链集中在单标签 → 用剧本门控（自行改写剧本，不要找现成脚本）；不想改原文件 → 悬浮补丁；有事件表 → modify |
-| `unify_name_translations.py` (v6) | 核心通用（不猜测变体，全靠外部 glossary）；残留 SKIP_FILES 四个文件名、`DEFAULT_TL_DIR=game/tl/schinese`。旧版 `unify_names_v2.py` 已移除 | 换游戏传 `--tl-dir`；SKIP_FILES 残留无害但注意。术语表草稿先用 `names/make_glossary.py` 生成 |
-| `make_glossary.py` | v3 只做确定性取证：Character 定义人名 → 草稿 JSON；strings 配对/碰撞/出现次数 → 证据 JSONL 与报告。**术语资格不脚本判定**，AI 略读流程见 translation_workflow.md「术语表精读」。判据学自 LinguaGacha glossary 技能（身份=资格，频率只是证据） | 草稿直接喂 `names/apply_glossary_body.py`（快速批改）；需逐条审核/中文变体/回滚走 `unify_name_translations.py`；AI 判定后的定稿才合并进正式术语表 |
-| `autotranslate.py` | DEFAULT_CONFIG 不内置端点（`--api-url` 或环境变量 `RENPY_TRANSLATE_API_URL` 提供 OpenAI 兼容端点），`target_language="Simplified Chinese"` 默认简中，提示词是 Galgame 中文化专用 | 换语言对先改 DEFAULT_CONFIG；端点与密钥都走环境变量（`RENPY_TRANSLATE_API_URL` / `RENPY_TRANSLATE_API_KEY`） |
+| `linear_mode.py`（1816 行，三种模式，**实验性**）| **剧本门控（经验做法，未内置脚本）**：把路由标签 if/jump 链简化成「totaldays 达标 && 本天未播」写回剧本（FriendshipClub 式节点门控，需授权改原文件；条件简化会丢弃前置 flag → 剧情连续性可能有小跳跃）。**悬浮补丁（linear_mode.py add）**：单开关 + 回调顶层重定向；菜单仍需手点、repeatable 长对话场景不跳；**检测到 `game_mode`/`gamemode`/`gamemodelinear`/`label linear*`（含 `lineareventlist`）/`jump linear*`/事件表等内置线性机制时拒绝生成**（`--force` 才越过），并在提示里明说「不要改名停用原链后另写一份」，避免补丁与自带模式打架。**modify 专用**：只认 `get_event_list` + `Event(id=)` 事件表（LostInYou 自有机制）。add 的场景推导含 LostInYou 式桩标签与 `script.rpy` 命名假设（`--min-says/--include/--exclude/--list` 校正）；`extract_router` 能读 if/elif 全分支与缩进 label | 先 `analyze` 再选方式；路由链集中在单标签 → 用剧本门控（自行改写剧本，不要找现成脚本）；不想改原文件 → 悬浮补丁；有事件表 → modify；内置线性机制的游戏直接用自带入口，缺陷用 `lint` + 原文件最小修复 |
+| `unify_name_translations.py` (v6) | 核心通用（不猜测变体，全靠外部 glossary）；残留 SKIP_FILES 四个文件名、`DEFAULT_TL_DIR=game/tl/schinese`。旧版 `unify_names_v2.py` 已移除。中文变体两步（`zh-discover`/`zh-apply`）只认「长度 ±1 且首/末字对齐」的字符证据，零字符重叠写法靠 AI `suggest` 且必须逐字可查 | 换游戏传 `--tl-dir`；SKIP_FILES 残留无害但注意。术语表草稿先用 `names/make_glossary.py` 生成。zh-apply 默认要裁决标 `confirmed`，别用 `--auto` 跳过人工；落盘交给 `autotranslate apply`，不用本脚本的 `.fix_name_backup` |
+| `make_glossary.py` | v3 只做确定性取证：Character 定义人名 → 草稿 JSON；strings 配对/碰撞/出现次数 → 证据 JSONL 与报告。**术语资格不脚本判定**，AI 略读流程见 translation_workflow.md「术语表精读」。判据学自 LinguaGacha glossary 技能（身份=资格，频率只是证据）。缺 openpyxl 时默认 xlsx 降级只出 JSON + 警告（显式 `--xlsx`/`--finalize` 仍 fail-closed）。2026-11-23：`--glossary-allow`/自动探测把术语表 `dst=保留原文` 的专名从「未翻译」报告里豁免（AfterDark 实测 57→18） | 草稿直接喂 `names/apply_glossary_body.py`（快速批改）；需逐条审核/中文变体/回滚走 `unify_name_translations.py`；AI 判定后的定稿才合并进正式术语表 |
+| `autotranslate.py` | 校验失败会把 issues 反馈给模型重译该条（`--verify-retries`，默认 1，0 关闭），重译耗尽才落 warn；预测层仍是纯规则校验，不让模型自评。DEFAULT_CONFIG 不内置端点（`--api-url` 或环境变量 `RENPY_TRANSLATE_API_URL` 提供 OpenAI 兼容端点），默认方向简中，提示词是 Galgame 中文化专用文本 | 端点与密钥走环境变量（`RENPY_TRANSLATE_API_URL` / `RENPY_TRANSLATE_API_KEY`）；目标语言用 `--target-language`（语言码或英文名）或 `RENPY_TRANSLATE_TARGET_LANGUAGE` 覆盖，**不必改源码**；非中文目标下润色启发式不适用 |
 | `sync_namebox_translation.py` | 默认目标 `script_translated.rpy`、术语表 `导出_术语表.xlsx` 是自家命名约定 | 永远先看试运行输出（默认不写，`--apply` 才落盘） |
 | `add_fonts.py` | 只认 setup_i18n 生成的 `fonts_common.rpy` 与 4 个自家 define 变量名 | 先跑 `setup_i18n.py`，否则拒绝写入是预期行为 |
 | `switch_default_language.py` | 依赖 setup_i18n 的 language_selector marker 注释格式 | 同上，配套使用 |
@@ -65,6 +65,6 @@
 - init 阶段也会触发 label 回调（如 `gui.init()` → `_style_reset`），此时 `default` 变量未建立，读 store 一律 `getattr` 兜底 + 整体 try。
 - **屏幕体读 store 变量也必须走 getattr 助手**：7.4.8 的 `Default.set_default` 只对「不在存档 `_defaults_set`/`ever_been_changed` 里」的变量落地（ast.py 实证）；换补丁版本后读旧存档时，同名变量会被跳过 default 又不存在 → `NameError`。避免屏幕与 default 变量同名，读一律 `getattr(renpy.store, "x", fallback)`。
 - **回调/兜底 except Exception 会吞 `renpy.jump`**：7.4.8 的 `renpy.jump()` 就是 `raise JumpException`（exports.py L1902 实证）；包裹 jump 的 try 必须先 `except JumpException: raise` 再 `except Exception`，否则自动跳转变「报 error 不跳转」（Sensei Overnight 实测）。
-- **官方线性模式的另一种形态**：`gamemodelinear = True/False` 赋值 + 事件 junction 处 `if gamemodelinear == True:` 门控（FriendshipClub 式，170+ 处）。analyze 已加「linear 开关赋值/判定」两个通用标记检测它；这类游戏直接用自带线性模式（开局选 Linear），**不要叠我们的 add 补丁**。
+- **官方线性模式的另一种形态**：`gamemodelinear = True/False` 赋值 + 事件 junction 处 `if gamemodelinear == True:` 门控（FriendshipClub 式，170+ 处），入口标签常叫 `lineareventlist` / `lineareventlistchp2`。analyze 已加「模式变量赋值 / linear 开关判定 / `label linear*` / `jump linear*`」四类标记检测它；这类游戏直接用自带线性模式（开局选 Linear），**不要叠我们的 add 补丁，也不要把自带链改名 `.bak` 后另写一份**——链有缺陷就在原文件里最小修复（2026-12 教训：一行 flag 编号错位，换来一次整套替换 + 手工恢复）。
 - 旧引擎发行版验证优先用游戏自带解释器：`cd <游戏根> && lib/<平台>/python.exe <启动>.py . lint`（比本机新 SDK lint 更真实，新 SDK 会把 7.x 的非法 config 当合法）。
 - Ren'Py `[]` 插值不支持算术（`[lm_pos+1]` NameError），先 `$` 算好再传。

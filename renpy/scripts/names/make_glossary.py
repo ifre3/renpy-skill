@@ -42,7 +42,8 @@ make_glossary.py — 术语表草稿生成 v3（确定性取证端）
   - 草稿 JSON + 证据 JSONL → 项目根 .cache/（-o 指定时落指定路径；
     .cache 不可写时退回系统临时目录）
   - AiNiee 三栏术语表 xlsx（原文|译文|备注，按列序读取）→ 默认游戏根目录
-    术语表.xlsx；行 = 草稿确定条目（Character 人名，备注留空）
+    术语表.xlsx；行 = 草稿确定条目（Character 人名，备注留空）。
+    openpyxl 缺失时默认 xlsx 自动降级跳过并警告（默认路径零第三方依赖）
   - --no-xlsx 关掉 xlsx（纯 JSON 取证）；--xlsx PATH 指定 xlsx 路径；
     --finalize FILE 读 AI 定稿（glossary_full.jsonl 或扁平 glossary.json），
     据其生成完整版 xlsx（备注列取 info，极简仅消歧辅助、不写备选译法，无则留空）
@@ -237,8 +238,9 @@ def write_ainiee_xlsx(path: Path, rows: list):
     读前 N 列（src/dst/info），第 1 列非空即收——表头文字不参与映射，这里
     用「原文|译文|备注」对齐 AiNiee 提示词里的术语表格式。备注列极简，
     仅放消歧辅助（身份/简称/特指提示一句话），不写备选译法（模型约束只要
-    唯一译文），无则留空。openpyxl 缺失时
-    fail-closed：报错退出，不静默跳过。"""
+    唯一译文），无则留空。openpyxl 缺失时：显式要 xlsx 的路径（--xlsx /
+    --finalize）fail-closed 报错退出；默认路径降级跳过 xlsx 并如实警告
+    （JSON 草稿/证据照常产出，见 main 的模式 1 收尾）。"""
     try:
         from openpyxl import Workbook
         from openpyxl.utils import get_column_letter
@@ -321,6 +323,11 @@ def load_finalized(path: str) -> list:
     return rows
 
 
+# ── shared/ 公共模块：白名单单一出处（checks/polish 侧同一份实现）──
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
+from allowlist import is_allowed, load_allowlist_set  # type: ignore  # noqa: E402
+
+
 def main():
     ap = argparse.ArgumentParser(description="术语表草稿生成 v3（确定性取证端）")
     ap.add_argument("path", help="项目根目录 / game 目录 / tl 目录")
@@ -337,6 +344,9 @@ def main():
     ap.add_argument("--finalize", default=None, metavar="FILE",
                     help="读 AI 定稿（glossary_full.jsonl 或扁平 glossary.json），"
                          "据其生成完整版 xlsx（备注列取 info，极简，无则留空）")
+    ap.add_argument("--glossary-allow", default=None, metavar="PATH",
+                    help="免检白名单（刻意保留原文的专名）：命中的词不进未翻译报告。"
+                         "默认探测 <项目根>/.cache/glossary_allowlist.{json,jsonl,txt}")
     args = ap.parse_args()
 
     base = Path(args.path).resolve()
@@ -359,6 +369,17 @@ def main():
     if tl is None:
         print(f"[错误] 在 {args.path} 下找不到 tl/{args.lang}", file=sys.stderr)
         sys.exit(2)
+
+    # ── 免检白名单：刻意保留英文的人名（AfterDark 的 Autumn 类）不是「未翻译」──
+    # 默认探测项目根 .cache/glossary_allowlist.*；与 tl_check / polish 共用同一份。
+    allow_roots = [base]
+    if game:
+        allow_roots.append(game.parent)
+    if args.glossary_allow:
+        allow_roots.append(args.glossary_allow)
+    allow, allow_path = load_allowlist_set(*allow_roots)
+    if allow_path:
+        print(f"免检白名单: {allow_path}（{len(allow)} 条）")
 
     # 默认输出到项目根 .cache/，不散落项目根；项目名做后缀防多项目互相覆盖
     fell_back = False
@@ -409,6 +430,7 @@ def main():
     draft: dict = {}
     evidence: list = []
     drift, untranslated, term_pool = [], [], []
+    allow_skipped = 0
     for old, c in sorted(candidates.items()):
         news = c["news"]
         count = freq.get(old, 0)
@@ -422,14 +444,22 @@ def main():
             if c["kind"] == "character" and n_best > 1:
                 draft[old] = best  # 身份明确 + 多数派 → 可自动定稿
         elif news and old == next(iter(news)) and LATIN3.search(old):
-            untranslated.append((old, where))
+            # 译文与原文完全相同：可能是漏翻，也可能是刻意保留原文（白名单已收）
+            if is_allowed(old, allow):
+                allow_skipped += 1
+            else:
+                untranslated.append((old, where))
         elif news:
             if c["kind"] == "character":
                 draft[old] = next(iter(news))  # 身份由源码确立，译名唯一 → 必收
             else:
                 term_pool.append((old, next(iter(news)), count))
         else:
-            untranslated.append((old, where))  # 只有源码定义、尚无译文（初翻前）
+            # 只有源码定义、尚无译文（初翻前）；白名单内的保留原文项不算缺口
+            if is_allowed(old, allow):
+                allow_skipped += 1
+            else:
+                untranslated.append((old, where))  # 无译文（初翻前）
 
         if c["kind"] == "character":
             info = f"Character 定义于 {chars.get(old, '?')}"
@@ -451,7 +481,8 @@ def main():
     # ── 报告 ──
     print(f"扫描 {tl}"
           + (f"（Character 定义 {len(char_names)} 个）" if chars is not None else "（无源码）")
-          + f"：候选 {len(candidates)}，人名草稿 {len(draft)}，AI 待判术语 {len(term_pool)}")
+          + f"：候选 {len(candidates)}，人名草稿 {len(draft)}，AI 待判术语 {len(term_pool)}"
+    + (f"，白名单豁免 {allow_skipped}" if allow_skipped else ""))
 
     if drift:
         print(f"\n== [漂移] 同一原文多种译名 ({len(drift)} 条) ==")
@@ -493,13 +524,27 @@ def main():
     print(f"证据: {ev.resolve()}（全部候选含 info/count/collisions，AI 略读判定资格后合并进正式术语表）")
 
     # ── 模式 1 收尾：AiNiee 三栏 xlsx（默认游戏根目录 术语表.xlsx）──
+    # 依赖约定（README 维护约定 #8）：默认路径零第三方依赖。openpyxl 缺失时
+    # 默认 xlsx 降级跳过并如实警告（JSON 草稿/证据不受影响）；显式 --xlsx 仍
+    # fail-closed（用户点名要 xlsx，静默降级等于没交付）。
     if not args.no_xlsx:
         rows = [(src, dst, "") for src, dst in sorted(draft.items())]
         out_xlsx = Path(args.xlsx).resolve() if args.xlsx \
             else resolve_project_root(base) / "术语表.xlsx"
-        write_ainiee_xlsx(out_xlsx, rows)
-        print(f"xlsx: {out_xlsx}（AiNiee 三栏 原文|译文|备注，{len(rows)} 条；"
-              f"AI 精读后跑 --finalize 生成含备注的完整版）")
+        _have_openpyxl = True
+        if args.xlsx is None:
+            try:
+                import openpyxl  # noqa: F401
+            except ImportError:
+                _have_openpyxl = False
+        if not _have_openpyxl:
+            print("[警告] 缺 openpyxl，默认 术语表.xlsx 已降级跳过（JSON 草稿/证据照常产出）。"
+                  "需要 xlsx：python -m pip install openpyxl 后重跑；"
+                  "纯取证可加 --no-xlsx 消除此警告。", file=sys.stderr)
+        else:
+            write_ainiee_xlsx(out_xlsx, rows)
+            print(f"xlsx: {out_xlsx}（AiNiee 三栏 原文|译文|备注，{len(rows)} 条；"
+                  f"AI 精读后跑 --finalize 生成含备注的完整版）")
 
     sys.exit(1 if (drift or untranslated or coll) else 0)
 

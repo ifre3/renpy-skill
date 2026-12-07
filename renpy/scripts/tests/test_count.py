@@ -19,10 +19,10 @@ import unittest
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(_HERE)))
 
-# 与 test_repo_consistency.py 相同的提取点，三处必须同时命中
+# 唯一权威出处 = scripts/README.md「回归测试」节（README 维护约定 #4：
+# 数字与知识一样只写一处）。root README 与 SKILL.md 不再硬编码总数，
+# 由 test_repo_consistency.test_total_test_count_has_single_source 钉死。
 _DOC_PATTERNS = (
-    ("README.md", "README.md", r"(\d+)\s*用例回归测试"),
-    ("renpy/SKILL.md", os.path.join("renpy", "SKILL.md"), r"纯标准库[，,]\s*(\d+)\s*用例"),
     (
         "renpy/scripts/README.md",
         os.path.join("renpy", "scripts", "README.md"),
@@ -56,7 +56,7 @@ class TestDocumentedTestCountIsReal(unittest.TestCase):
                 self.assertEqual(
                     int(m.group(1)), self.actual,
                     f"{label} 写 {m.group(1)} 用例，实际 {self.actual}。"
-                    f"改完记得同步另外两份文档，以及 scripts/README.md "
+                    f"改完同步本节数字，以及 scripts/README.md "
                     f"目录树里各测试文件的用例数（那个和不变量由 "
                     f"test_repo_consistency.py 校验）。",
                 )

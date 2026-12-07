@@ -21,15 +21,23 @@ from rpy_syntax import iter_translation_pairs  # noqa: E402
 
 
 def iter_say_entries(tl_dir):
-    """遍历 tl 目录所有 .rpy，yield say 条目 dict（tb/cd；空译文仍产出，调用方过滤）。"""
-    for f in sorted(Path(tl_dir).glob("*.rpy")):
+    """遍历 tl 目录所有 .rpy，yield say 条目 dict（tb/cd；空译文仍产出，调用方过滤）。
+
+    2026-11-30 AfterDark 实测修复：原 ``glob("*.rpy")`` 不递归，``Girls Scripts/``
+    等带空格子目录整棵漏掉（4,232 条池里子目录贡献为 0）。改为 ``rglob``；
+    ``file`` 字段同步改为 tl 相对路径（``/`` 分隔），与 ``autotranslate apply``
+    的 ``safe_project_path`` 解析口径一致——平铺目录下 basename 恰好等于相对
+    路径，旧行为不变；子目录下 basename 会解析不到文件，必须用相对路径。
+    """
+    base = Path(tl_dir)
+    for f in sorted(base.rglob("*.rpy")):
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
         for pair in iter_translation_pairs(lines):
             if pair.kind == "on" or pair.translated is None or pair.translated_line is None:
                 continue
             char = pair.translated_speaker or pair.original_speaker
             yield {
-                "file": f.name, "line": pair.original_line,
+                "file": f.relative_to(base).as_posix(), "line": pair.original_line,
                 "src_line": pair.translated_line,
                 "type": "cd" if char else "tb",
                 "orig": pair.original, "trans": pair.translated,

@@ -74,7 +74,10 @@ SAFE_RULES = [
     (r"(?<!\d)!(?!\d)", "！", "半角!→全角！"),
     (r"(?<!\d)\?(?!\d)", "？", "半角?→全角？"),
     (r"(?<!\d);(?!\d)", "；", "半角;→全角；"),
-    (r"(?<!\d):(?!\d)", "：", "半角:→全角："),
+    (r"(?<![\dA-Za-z]):(?![/\dA-Za-z)])", "：", "半角:→全角："),
+    # 半角省略号：中文排版应为「……」。3 个以上英文句点才替换，避免误伤小数/缩写；
+    # 只在 text 段执行（_split_segments 已隔离 {tag}/[var]/%%），不影响结构。
+    (r"\.{3,}", "……", "半角省略号→……"),
     (r"[ \t]{2,}", " ", "多空格→一个空格"),
     (r"将会", "会", "将会→会"),
     (r"如果(.{0,40}?)的话", r"如果\1", "如果…的话→如果…"),
@@ -105,13 +108,30 @@ def _split_segments(text):
 
 
 def _apply_rules(segment, rules):
-    """对纯文本段应用规则，返回 (新段, 命中规则名列表)。"""
+    """对纯文本段应用规则，返回 (新段, 命中规则名列表)。
+
+    2026-11-30 AfterDark 实测：标点全角化规则（? ! : 等）会打在 URL 上
+    （php?f=51→php？f=51、http://→http：//）。规则应用前先把 URL 抠成
+    占位符，应用后还原，规则永远不会碰 URL 内部字符。
+    """
     hits, cur = [], segment
+    stash = []
+
+    def _stash(m):
+        stash.append(m.group(0))
+        return "\x00URL{}\x00".format(len(stash) - 1)
+
+    cur = re.sub(r"(?:https?|ftp)://\S+|\bwww\.\S+", _stash, cur)
     for pat, repl, name in rules:
         new_cur, n = re.subn(pat, repl, cur)
         if n:
             hits.append(name)
             cur = new_cur
+
+    def _restore(m):
+        return stash[int(m.group(1))]
+
+    cur = re.sub("\x00URL(\d+)\x00", _restore, cur)
     return cur, hits
 
 
@@ -122,6 +142,10 @@ def polish_entry(e, include_review=False):
     """
     trans = e.get("trans") or ""
     if not trans.strip():
+        return None, None
+    # 纯省略号/标点行（`...`、`……`、`....`）只承担停顿，没有可润色的文字；
+    # 统一成全角省略号没有收益，反而把「沉默行」整批写进 diff。直接放过。
+    if re.fullmatch(r"[\s.…。，、！？!?~～\-—]*", trans):
         return None, None
 
     rules = list(SAFE_RULES)

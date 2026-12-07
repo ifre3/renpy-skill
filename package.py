@@ -31,9 +31,10 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
-# 消费者真正需要的：技能本体 + 三份仓库级文档
+# 消费者真正需要的：技能本体 + README/LICENSE/.gitignore。
+# CHANGELOG.md 自 2026-11-08 起为本机维护台账，不入包也不入 git。
 INCLUDE_DIRS = ("renpy",)
-INCLUDE_FILES = ("README.md", "LICENSE", "CHANGELOG.md", ".gitignore")
+INCLUDE_FILES = ("README.md", "LICENSE", ".gitignore")
 
 EXCLUDE_DIRS = {".git", "__pycache__", ".zwork", ".pytest_cache", ".mypy_cache"}
 EXCLUDE_SUFFIXES = (".pyc", ".pyo", ".bak", ".orig", ".rej")

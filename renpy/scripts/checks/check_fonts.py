@@ -255,6 +255,117 @@ def check_glyphs(font_path: Path, sample: str):
         return None
 
 
+# ---- 字形覆盖全扫（2026-12-07 AfterDark 0.26「你XX着站」实录新增）----
+# 上面 check_glyphs 只抽查 CJK_LANGS 里的固定样张一句话，抓不到译文实际用到的
+# 次常用字（踉/跄/瘆…）——精简字体（SourceHanSansLite 等 subset）缺的恰恰是
+# 这些字，样张句永远覆盖不到。本节扫译文里实际出现的全部汉字 vs 字体 cmap。
+# 与 screen_quality 的「U+FFFD 缺字」互补：那是数据损坏（源文件里就是替换符），
+# 这里是源文件正确、字体漏字形（玩家看到方框/XX），两类根因不同。
+CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
+BAK_SUFFIX = (".bak", ".bak.lmfix")
+
+
+def collect_translation_chars(tl_dir: Path):
+    """收集译文（tl/<lang>/*.rpy）里实际用到的汉字 → {char: count}。
+
+    排除 .bak / .bak.lmfix 备份（否则旧文里的缺字造成假阳性），排除 .rpyc。
+    只数 CJK 统一表基本区——与字体 cmap 的码点口径一致。
+    """
+    counts = {}
+    if not tl_dir or not tl_dir.is_dir():
+        return counts
+    for p in sorted(tl_dir.rglob("*.rpy")):
+        if p.name.endswith(BAK_SUFFIX):
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        # 去掉行首注释行（# game/... 快照头）不影响，但排除纯注释行避免英文路径噪声
+        for line in text.splitlines():
+            s = line.split("#", 1)[0]
+            for ch in CJK_CHAR_RE.findall(s):
+                counts[ch] = counts.get(ch, 0) + 1
+    return counts
+
+
+def font_cmap(font_path: Path):
+    """返回字体 cmap 的码点集合；fontTools 不可用或读失败返回 None。"""
+    try:
+        from fontTools.ttLib import TTFont
+    except ImportError:
+        return None
+    f = None
+    try:
+        f = TTFont(str(font_path), fontNumber=0, lazy=True)
+        return set(f.getBestCmap() or {})
+    except Exception:
+        return None
+    finally:
+        if f is not None:
+            f.close()
+
+
+def scan_font_coverage(game_dir: Path, refs, per_lang, lang: str, tl_dir: Path):
+    """对该语言实际生效的 CJK 字体做「译文全部汉字 vs cmap」差集扫描。
+
+    返回 (checked, results, no_fonttools)：
+      checked  — 是否真的查过（有字体文件 + fontTools 可用）
+      results  — [(字体文件名, {缺字: 次数})]，按字体名排序
+      no_fonttools — fontTools 不可用（只提示、不计入 problems）
+
+    只查磁盘上存在的字体文件（rpa 内的无法静态读 cmap，跳过并如实提示）。
+    「实际生效」= 该语言 tl 目录内引用的字体；没有则退回项目级引用的 CJK 字体。
+    """
+    # 候选字体：语言目录内引用优先，其次项目级引用；按 basename 去重、只留磁盘文件
+    ordered = []
+    seen = set()
+    for ref in list(per_lang.get(lang, ())) + [r for r, _, _ in refs]:
+        key = os.path.basename(ref).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cand = game_dir / ref
+        if not cand.is_file():
+            cand = game_dir / key
+        if cand.is_file() and cand.suffix.lower() in FONT_EXTS:
+            ordered.append(cand)
+    if not ordered:
+        return False, [], False
+
+    chars = collect_translation_chars(tl_dir)
+    if not chars:
+        return False, [], False
+
+    coverage = []  # [(覆盖汉字数, 字体路径, 缺字dict)]
+    fonttools_ok = False
+    for fp in ordered:
+        cmap = font_cmap(fp)
+        if cmap is None:
+            continue
+        fonttools_ok = True
+        present = sum(n for ch, n in chars.items() if ord(ch) in cmap)
+        # 只认"真的能渲染中文"的字体为正文候选——装饰字体（拉丁花体）覆盖
+        # 0 个字，不该拿来扫差集（否则每个装饰字体都报"缺 2853 字"）。
+        # 判据只要 present>0（覆盖了至少一个译文汉字），再靠下面的"取覆盖率
+        # 最高者"把正文思源挑出来、把覆盖 1~2 字的装饰字体挤掉。
+        if present == 0:
+            continue
+        missing = {ch: n for ch, n in chars.items() if ord(ch) not in cmap}
+        coverage.append((present, fp, missing))
+
+    if not coverage:
+        # 所有字体都覆盖 0 个汉字——字体在 rpa 内（无法静态读 cmap）或正文
+        # 根本没接中文字体。前者如实跳过，后者由第 2 节"未接入 CJK"负责报。
+        return True, [], not fonttools_ok
+
+    # 只查覆盖最高的那一个（= 实际渲染正文的字体）；并列时取全部（多字体分工）
+    best = max(c[0] for c in coverage)
+    results = [(fp.name, missing) for present, fp, missing in coverage
+               if present == best]
+    return True, results, not fonttools_ok
+
+
 def main():
     import argparse
     ap = argparse.ArgumentParser(description="Ren'Py 字体接入静态测试")
@@ -373,6 +484,51 @@ def main():
                         print("        （fontTools）%s 缺 %d 个样张字形: %s"
                               % (os.path.basename(ref), len(miss), "".join(miss[:10])))
                     break
+
+    # ---- 3. 字形覆盖全扫（译文实际汉字 vs 字体 cmap）----
+    # 样张句只能查"字体接没接上"，查不出精简字体漏收的次常用字（踉跄/瘆/篝…）。
+    # 这些字源文件正确、渲染成方框/XX，是玩家截图里最常见的"字体缺字"投诉。
+    print("\n" + "=" * 60)
+    print("🔣 字形覆盖全扫（译文全部汉字 vs 字体 cmap）")
+    print("=" * 60)
+    any_fonttools_missing = False
+    for lang in langs:
+        if CJK_LANGS.get(lang) is None:
+            continue
+        tl_dir = game_dir / "tl" / lang
+        checked, results, no_ft = scan_font_coverage(
+            game_dir, refs, per_lang, lang, tl_dir)
+        if no_ft:
+            any_fonttools_missing = True
+            print("   · %-12s 跳过：fontTools 未安装（pip install fonttools 后可查字形级）" % lang)
+            continue
+        if not checked:
+            continue
+        if not results:
+            print("   ✅ %-12s 字形覆盖完整（字体覆盖译文全部汉字）" % lang)
+            continue
+        # 过滤掉零缺字项（补字后字体完全覆盖 → 干净，不报错、不计数）
+        results = [(f, m) for f, m in results if m]
+        if not results:
+            print("   ✅ %-12s 字形覆盖完整（字体覆盖译文全部汉字）" % lang)
+            continue
+        for fname, missing in results:
+            total = sum(missing.values())
+            print("   ❌ %-12s %s 缺 %d 个字形（共 %d 处）:"
+                  % (lang, fname, len(missing), total))
+            # 按出现次数降序，最多列 12 个（超出的省略，避免刷屏）
+            top = sorted(missing.items(), key=lambda x: -x[1])[:12]
+            print("        " + "  ".join("%s(U+%04X)×%d" % (ch, ord(ch), n)
+                                         for ch, n in top))
+            if len(missing) > 12:
+                print("        ... 其余 %d 个字省略" % (len(missing) - 12))
+            print("        → 缺字源：译文正确、字体漏字形，渲染成方框/XX。"
+                  "修法见 translation_troubleshooting.md「字体缺字」："
+                  "补字到字体（推荐）/ 换全字库字体 / 改译文为常用字。")
+            problems += 1
+    if any_fonttools_missing:
+        print("\n   ℹ️  fontTools 是可选依赖："\
+              "只影响上面的字形级检查，其余检查照常。")
 
     print("\n" + "=" * 60)
     print("检查完成，问题总数: %d" % problems)

@@ -19,9 +19,12 @@
 """
 
 import argparse
+import datetime
+import json
 import os
 import subprocess
 import sys
+import time
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -37,6 +40,8 @@ if _SHARED not in sys.path:
     sys.path.insert(0, _SHARED)
 
 import tool_registry as REG  # noqa: E402
+import all_report  # noqa: E402
+import state_ledger  # noqa: E402
 
 CHECK_DIR = os.path.join(REG.TOOLS_DIR, "checks")
 TRANSLATE_DIR = os.path.join(REG.TOOLS_DIR, "translate")
@@ -80,7 +85,19 @@ def _split_all_args(child_args):
     project = None
     rest = list(child_args)
     i = 0
-    value_opts = {"-l", "--language", "--lang", "-o", "--output", "--csv", "--sdk"}
+    # 带值的选项：登记在此的选项会连同它的取值一起跳过，否则取值会被误当成
+    # 项目路径（--glossary 术语表.xlsx 是 2026-11-08 加的两项）。
+    value_opts = {
+        "-l",
+        "--language",
+        "--lang",
+        "-o",
+        "--output",
+        "--csv",
+        "--sdk",
+        "--glossary",
+        "--glossary-allow",
+    }
     while i < len(rest):
         tok = rest[i]
         if tok in value_opts:
@@ -135,6 +152,173 @@ def run_script(name, args):
     return rc
 
 
+def run_script_captured(name, args, log_path=None, echo=True):
+    """跑一个检查器，边转发边留底，返回 (退出码, 完整输出)。
+
+    `all` 用它：检查器的输出要原样给人看（echo），同时得留一份文本给
+    all_report 抽指标、并落盘当日志——不必为了看细节再重跑一遍。
+
+    退出码**不**在这里归一化成 1：`rc=2` 是脚本自己崩了/参数错，跟「查出
+    问题」是两件事，压平了就分不出「项目有病」和「工具有病」。
+    """
+    script = TOOL_SCRIPTS[name]
+    cmd = [PYTHON, script] + list(args)
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+
+    fh = None
+    if log_path:
+        try:
+            os.makedirs(os.path.dirname(log_path), exist_ok=True)
+            fh = open(log_path, "w", encoding="utf-8", newline="\n")
+        except OSError as exc:
+            print(f"[WARN] 日志写不了（{log_path}）：{exc}", file=sys.stderr)
+            fh = None
+
+    try:
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+            text=True, encoding="utf-8", errors="replace", bufsize=1,
+        )
+    except OSError as exc:
+        if fh:
+            fh.close()
+        msg = f"[ERROR] 无法启动 {name}: {exc}"
+        print(msg, file=sys.stderr)
+        return 2, msg
+
+    chunks = []
+    try:
+        for line in proc.stdout:
+            chunks.append(line)
+            if echo:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+            if fh:
+                fh.write(line)
+    finally:
+        if proc.stdout is not None:
+            proc.stdout.close()      # 不关会在 Windows 上漏句柄（ResourceWarning）
+        proc.wait()
+        if fh:
+            fh.close()
+
+    rc = proc.returncode if proc.returncode is not None else 2
+    if rc < 0:
+        rc = 2
+    return rc, "".join(chunks)
+
+
+def _parse_all_flags(child_args):
+    """拆出 all 自己的旗标，其余原样透传给检查器。
+
+    只吃三个：`--json`（汇总输出）、`-q/--quiet`（不打检查器正文）、
+    `--no-log`（不落日志）。`--json` 不下传——23 个检查器里只有 5 个支持它，
+    下传会让其余 18 个在 argparse 上 rc=2，把「工具不支持」伪装成「项目有病」。
+    """
+    as_json = False
+    quiet = False
+    no_log = False
+    rest = []
+    for tok in child_args:
+        if tok == "--json":
+            as_json = True
+        elif tok in ("-q", "--quiet"):
+            quiet = True
+        elif tok == "--no-log":
+            no_log = True
+        else:
+            rest.append(tok)
+    return as_json, quiet, no_log, rest
+
+
+def _default_log_dir(project):
+    """默认日志目录：`<项目>/.cache/audit/<时间戳>/`，随项目走、可清。"""
+    if not project or not os.path.isdir(project):
+        return None
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    return os.path.join(project, ".cache", "audit", stamp)
+
+
+def run_all(child_args):
+    as_json, quiet, no_log, rest = _parse_all_flags(child_args)
+    if as_json:
+        quiet = True
+    project, lang = _split_all_args(rest)
+    tl_dir = _tl_dir_for(project, lang)
+    log_dir = None if no_log else _default_log_dir(project)
+
+    started = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+    t0 = time.time()
+
+    if not as_json:
+        print("=" * 60)
+        print("  ALL: " + " + ".join(ALL_GROUP))
+        print("=" * 60)
+
+    entries = []
+    if tl_dir:
+        if not as_json:
+            print(f"tl 目录: {tl_dir}")
+            if log_dir:
+                print(f"日志目录: {log_dir}")
+            print()
+    else:
+        skipped = sorted(NEEDS_TL_DIR & set(ALL_GROUP))
+        # 提示用项目路径（人看得懂），日志里也留一份
+        print(f"[WARN] 未找到 {project}/game/tl/{lang}", file=sys.stderr if as_json else sys.stdout)
+        if not as_json:
+            print("       以下翻译侧检查将跳过：")
+            print("         " + " ".join(skipped))
+            print("       这是预期行为（项目还没建翻译目录），不是错误。")
+            print(
+                "       想做翻译体检先跑：python setup/setup_i18n.py --path <项目> --lang %s\n"
+                % lang
+            )
+
+    for name in ALL_GROUP:
+        if name in NEEDS_TL_DIR and not tl_dir:
+            entries.append(all_report.skip_entry(name, TOOL_DESC[name],
+                                                 reason=f"无 {lang} 翻译目录"))
+            if not as_json:
+                print(f"\n--- {name} {'-' * (50 - len(name))}")
+                print(f"  -- 跳过：无 {lang} 翻译目录")
+            continue
+
+        args = rest
+        if name in TL_DIR_TOOLS:
+            args = _replace_project_arg(rest, project, tl_dir)
+
+        if not as_json:
+            print(f"\n--- {name} {'-' * (50 - len(name))}")
+            print(f"  {TOOL_DESC[name]}")
+            print(f"{'-' * 54}")
+
+        log_path = os.path.join(log_dir, name + ".log") if log_dir else None
+        rc, text = run_script_captured(name, args, log_path, echo=not quiet)
+        entry = all_report.build_entry(name, TOOL_DESC[name], rc, text, log_path)
+        entries.append(entry)
+        if not as_json and entry["status"] not in (all_report.OK,):
+            print(f"\n  !! {name} exit code {rc} → {entry['status']}")
+
+    payload = all_report.build_payload(
+        entries, project=project, lang=lang, tl_dir=tl_dir,
+        started=started, elapsed=round(time.time() - t0, 1), log_dir=log_dir,
+        setup_hint=(
+            f'python setup/setup_i18n.py --path "{project}" --lang {lang}'
+            if project else None
+        ),
+    )
+
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(all_report.render_text(payload))
+        print("（退出码 1 通常表示「查出了问题」，不是脚本崩溃；崩溃看 traceback）")
+
+    return 0 if payload["summary"]["all_green"] else 1
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
@@ -181,55 +365,21 @@ def main(argv=None):
             if name not in grouped:
                 print(f"  {name:14s} {TOOL_DESC[name]}")
         print("\n批量: python renpy-tools-cli.py all <项目目录> -l <语言>")
+        print("机器可读: 上面这条加 --json（一份汇总 + 每项日志落 <项目>/.cache/audit/）")
+        print("长流程账本: python renpy-tools-cli.py state show <项目> [--json]")
         return 0
 
     if cmd == "all":
-        print("=" * 60)
-        print("  ALL: " + " + ".join(ALL_GROUP))
-        print("=" * 60)
-        project, lang = _split_all_args(child_args)
-        tl_dir = _tl_dir_for(project, lang)
+        return run_all(child_args)
 
-        if not tl_dir:
-            print(f"[WARN] 未找到 {project}/game/tl/{lang}")
-            print("       以下翻译侧检查将跳过：")
-            print("         " + " ".join(sorted(NEEDS_TL_DIR & set(ALL_GROUP))))
-            print("       这是预期行为（项目还没建翻译目录），不是错误。")
-            print("       想做翻译体检先跑：python setup/setup_i18n.py --path <项目> --lang %s\n" % lang)
-        else:
-            print(f"tl 目录: {tl_dir}\n")
-
-        failed = []
-        for name in ALL_GROUP:
-            print(f"\n--- {name} {'-' * (50 - len(name))}")
-            print(f"  {TOOL_DESC[name]}")
-
-            if name in NEEDS_TL_DIR and not tl_dir:
-                print(f"  -- 跳过：无 {lang} 翻译目录")
-                continue
-
-            args = child_args
-            if name in TL_DIR_TOOLS:
-                # 用 tl_dir 替换透传参数里的项目路径位
-                args = _replace_project_arg(child_args, project, tl_dir)
-                print(f"  （tl_dir: {tl_dir}）")
-
-            print(f"{'-' * 54}")
-            rc = run_script(name, args)
-            if rc != 0:
-                failed.append((name, rc))
-                print(f"\n  !! {name} exit code {rc}")
-        if failed:
-            print("\n有问题的检查项: " + ", ".join(f"{name}({rc})" for name, rc in failed))
-            print("（退出码 1 通常表示「查出了问题」，不是脚本崩溃；崩溃看 traceback）")
-            return 1
-        return 0
+    if cmd == "state":
+        return state_ledger.main(child_args)
 
     if cmd in TOOL_SCRIPTS:
         return run_script(cmd, child_args)
 
     print(f"未知命令: {cmd}")
-    print(f"可用: {', '.join(TOOL_SCRIPTS.keys())}, all, list")
+    print(f"可用: {', '.join(TOOL_SCRIPTS.keys())}, all, list, state")
     return 2
 
 

@@ -185,6 +185,136 @@ class TestCheckFonts(_ToolCase):
         self.assertNotIn("检测到", out)
 
 
+class TestGlyphCoverage(unittest.TestCase):
+    """字形覆盖全扫（2026-12-07「你XX着站」缺字类回归）。
+
+    用真实字体文件造 fixture：绝不是字体文件缺失（那由 check_fonts 第一节管），
+    而是字体在磁盘上、译文正确、字体 cmap 漏字形——旧版只查接入和样张句，
+    这类问题完全抓不到。fontTools 必需，缺失时 skip。
+    """
+    #: 要从字体里删掉 cmap 映射的字（对应 AfterDark 实录的 11 个缺字）
+    MISSING = "踉跄艹瘆嗞呿晖篝啰踮呣"
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from fontTools.ttLib import TTFont  # noqa: F401
+        except ImportError:
+            raise unittest.SkipTest("fontTools 未安装，跳过字形级测试")
+        cls.fonts = _load("_check_fonts_glyph", os.path.join(_CHECK, "check_fonts.py"))
+        cls.patch = _load("_patch_glyphs", os.path.join(_TOOLS, "translate", "patch_glyphs.py"))
+
+    @classmethod
+    def _make_missing_font(cls, dst, keep_chars):
+        """从系统中文字体现场造 fixture：只保留 keep_chars 的 cmap，删掉其余。
+
+        这样"缺哪些字"完全可控、不依赖任何外部游戏备份；字体在磁盘上、
+        译文正确、仅 cmap 漏字形——精确复刻本次问题的根因。
+        """
+        from fontTools.ttLib import TTFont
+        src = r"C:\Windows\Fonts\simhei.ttf"
+        if not os.path.isfile(src):
+            raise unittest.SkipTest("系统中文字体 simhei.ttf 不在（非 Windows 环境）")
+        f = TTFont(src)
+        keep = {ord(c) for c in keep_chars}
+        for st in f["cmap"].tables:
+            if st.isUnicode():
+                st.cmap = {cp: gn for cp, gn in st.cmap.items() if cp in keep}
+        f.save(str(dst))
+
+    def _fixture(self, text="你踉跄着站起来，艹瘆嗞呿晖篝啰踮呣。"):
+        root = Path(tempfile.mkdtemp(prefix="glyph_cov_"))
+        game = root / "game"
+        (game / "Fonts").mkdir(parents=True)
+        (game / "tl" / "schinese").mkdir(parents=True)
+        # 保留译文里的常用字，故意删掉 MISSING 里那些字 → 稳定的缺字 fixture
+        keep = "".join(c for c in text if c not in self.MISSING)
+        self._make_missing_font(game / "Fonts" / "SourceHanSansLite.ttf", keep)
+        (game / "tl" / "schinese" / "patch.rpy").write_text(
+            'translate schinese style default:\n    font "Fonts/SourceHanSansLite.ttf"\n',
+            encoding="utf-8")
+        (game / "tl" / "schinese" / "s.rpy").write_text(
+            'translate schinese start_x:\n\n    # e "hi"\n    e "%s"\n' % text,
+            encoding="utf-8")
+        return root
+
+    def _run(self, mod, args):
+        old = sys.argv
+        if isinstance(args, (str, Path)):
+            args = [str(args)]
+        else:
+            args = [str(a) for a in args]
+        sys.argv = ["prog"] + args
+        buf = io.StringIO()
+        try:
+            with redirect_stdout(buf):
+                rc = mod.main()
+        finally:
+            sys.argv = old
+        return rc, buf.getvalue()
+
+    def test_missing_glyphs_reported(self):
+        """译文含字体漏收的次常用字 → fontcheck 第 3 节报出缺字与码点。"""
+        root = self._fixture()
+        try:
+            rc, out = self._run(self.fonts, root)
+            self.assertIn("字形覆盖全扫", out)
+            self.assertIn("踉", out)
+            self.assertIn("U+8E09", out)
+            self.assertEqual(rc, 1)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_backup_files_excluded(self):
+        """.bak 备份里的缺字不算——否则回滚过的旧文造成假阳性。"""
+        root = self._fixture(text="正常译文没有缺字。")
+        try:
+            game = root / "game"
+            (game / "tl" / "schinese" / "old.rpy.bak").write_text(
+                'translate schinese x:\n    e "踉跄瘆嗞"\n', encoding="utf-8")
+            rc, out = self._run(self.fonts, root)
+            # 正文只有常用字 → 字形节应报覆盖完整（.bak 里的缺字被排除）
+            self.assertIn("字形覆盖完整", out)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_patch_glyphs_dry_run_then_apply(self):
+        """补字工具：试运行不写；--apply 后 cmap 覆盖缺字、生成 .bak。"""
+        root = self._fixture()
+        try:
+            game = root / "game"
+            font = game / "Fonts" / "SourceHanSansLite.ttf"
+            # 试运行
+            rc1, out1 = self._run(self.patch, [str(root), "-l", "schinese"])
+            self.assertIn("试运行", out1)
+            self.assertFalse((font.parent / (font.name + ".bak")).exists())
+            # 写回
+            rc2, out2 = self._run(self.patch, [str(root), "-l", "schinese", "--apply"])
+            self.assertIn("已写回", out2)
+            self.assertTrue((font.parent / (font.name + ".bak")).exists())
+            from fontTools.ttLib import TTFont
+            _f = TTFont(str(font))
+            cm = _f.getBestCmap()
+            self.assertIn(0x8E09, cm)  # 踉
+            self.assertIn(0x8DC4, cm)  # 跄
+            _f.close()
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+    def test_collect_chars_skips_bak(self):
+        """collect_translation_chars 的口径：只数 CJK、跳过 .bak。"""
+        root = self._fixture(text="中文ABC 123")
+        try:
+            tl = root / "game" / "tl" / "schinese"
+            (tl / "x.rpy.bak").write_text("备份踉跄", encoding="utf-8")
+            chars = self.fonts.collect_translation_chars(tl)
+            self.assertIn("中", chars)
+            self.assertNotIn("踉", chars)
+            self.assertNotIn("A", chars)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
 class TestCheckI18n(_ToolCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="i18n_check_"))

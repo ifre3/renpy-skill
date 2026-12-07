@@ -99,5 +99,44 @@ class TestScanCharacters(unittest.TestCase):
         self.assertIsNone(G.scan_characters(_mkdir({"only.txt": "x"})))
 
 
+class TestGenericTerms(unittest.TestCase):
+    """zh-discover 预过滤词表：泛称/常用词/边界碎片三档，不误伤真变体。"""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(Path(_NAMES).parent / "shared"))
+        from generic_terms import candidate_bucket, is_generic_role
+        cls.bucket = staticmethod(candidate_bucket)
+        cls.generic = staticmethod(is_generic_role)
+
+    def test_generic_roles(self):
+        for name in ("Both", "Everyone", "Girl A", "mom", " Barmaid "):
+            self.assertTrue(self.generic(name), name)
+        for name in ("Mami", "Kanon", "Takoyaki Man", "Yui"):
+            self.assertFalse(self.generic(name), name)
+
+    def test_common_words_are_bucketed(self):
+        for text in ("个人", "的人", "两个", "你妈", "女朋", "女杀", "所以"):
+            self.assertEqual(self.bucket(text), "泛用词", text)
+
+    def test_boundary_fragments(self):
+        for text in ("暴躁了", "露希了"):
+            self.assertEqual(self.bucket(text), "边界碎片", text)
+
+    def test_word_bucket_wins_over_boundary(self):
+        """「妈上」既是常用词也是虚词收尾：归常用词桶即可（都是不送审）。"""
+        self.assertEqual(self.bucket("妈上"), "泛用词")
+
+    def test_real_variants_stay_reviewable(self):
+        """反向用例：真变体绝不能被预过滤吞掉。"""
+        for text in ("真美", "佳乃", "结衣", "章鱼烧哥", "麻美"):
+            self.assertEqual(self.bucket(text), "", text)
+
+    def test_two_char_name_with_function_char_not_bucketed(self):
+        """只有首/末字是虚词才判碎片；人名里含「小/阿」不受影响。"""
+        self.assertEqual(self.bucket("小美"), "")
+        self.assertEqual(self.bucket("阿强"), "")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

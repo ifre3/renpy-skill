@@ -109,7 +109,52 @@ class TestTlCoverage(unittest.TestCase):
                 '"Real dialogue"\n', encoding="utf-8")
             rc, out = run(game)
             self.assertEqual(rc, 1)
-            self.assertIn("~1 行含字符串", out)
+            self.assertIn("文本 ~1 行", out)
+
+    def test_asset_only_gap_is_not_a_text_gap(self):
+        """纯图集脚本：154 行 `imagebutton idle "x.png"` 不该算 154 行待翻译。
+
+        2026-12-06 AfterDark 实测：57 个缺口文件里 953 行有 700+ 是素材路径，
+        旧口径让「缺 57 个文件」看起来像缺 953 行对白。
+        """
+        with tempfile.TemporaryDirectory() as d:
+            game = build_game(d, ["script.rpy"], ["script_translated.rpy"])
+            (game / "fanart.rpy").write_text(
+                "screen fan_1:\n"
+                "    imagebutton:\n"
+                "        idle \"images/fanart/left.png\"\n"
+                "        hover \"images/fanart/left_hover.png\"\n"
+                "        action Jump(\"fanart10\")\n"
+                "    add \"firsthallway1_bg\"\n",
+                encoding="utf-8")
+            rc, out = run(game)
+            self.assertEqual(rc, 0)
+            self.assertIn("-- fanart.rpy", out)
+            self.assertIn("仅素材/界面", out)
+
+    def test_interpolated_hud_counts_as_text(self):
+        """`text "Day [totaldays]"` 含插值 → 属可译文本，计入缺口。"""
+        with tempfile.TemporaryDirectory() as d:
+            game = build_game(d, ["script.rpy"], ["script_translated.rpy"])
+            (game / "room.rpy").write_text(
+                "screen room_screen():\n"
+                "    text \"Day [totaldays]\" size 130\n", encoding="utf-8")
+            rc, out = run(game)
+            self.assertEqual(rc, 1)
+            self.assertIn("!! room.rpy", out)
+            self.assertIn("文本 ~1 行", out)
+
+    def test_ui_word_literal_counts_but_bare_resource_does_not(self):
+        """单词界面字面量（Back）算文本；`add "bg_x"` 这类裸资源名不算。"""
+        with tempfile.TemporaryDirectory() as d:
+            game = build_game(d, ["script.rpy"], ["script_translated.rpy"])
+            (game / "ui.rpy").write_text(
+                "screen s():\n"
+                "    textbutton \"Back\" action Return()\n"
+                "    add \"bg_room_dim\"\n", encoding="utf-8")
+            rc, out = run(game)
+            self.assertEqual(rc, 1)
+            self.assertIn("文本 ~1 行", out)
 
     def test_checker_contract(self):
         self.assertEqual(cov.CHECKER.name, "tlcoverage")

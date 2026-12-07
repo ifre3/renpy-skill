@@ -127,6 +127,32 @@ init python:
 > 正确写法是 `("字体", bold, italic)` 三元组，后两项照抄键里的 `_b`、`_i` 即可保留粗斜体语义。
 > 判读线索：traceback 末尾停在 `text.py → glyphs → font.py → get_font`。
 
+### 花体 UI 横幅没翻译？先查它是不是美术图，不是文本（2026-12-06 AfterDark 0.26 实测）
+玩家反馈「MONDAY 星期横幅没翻译」——排查后发现它根本**不经过翻译系统**：
+`show monday onlayer date` 显示的是 `images/Overlays/Monday.png` 等七张烘焙美术图
+（花体字+装饰框烧死在 PNG 里），strings/译文文件对它全部无效。
+
+**判定流程**（三层递进，别一上来就改 strings）：
+
+1. `grep -rn "show <tag>" --include="*.rpy"` 找调用点；
+2. 查不到 `image <tag>` 语句、`game/images/` 下也没有同名文件 → 资源多半在 rpa 里；
+3. 用 pickle 解析 RPA 索引确认（RPA-3.0 头行给偏移与 key，索引是 zlib 压缩的 pickle）：
+
+```python
+import zlib, pickle, io
+f = open("archive.rpa", "rb"); head = f.readline().decode().split()
+f.seek(int(head[-2], 16))                      # RPA-3.0 <offset> <key>
+idx = pickle.load(io.BytesIO(zlib.decompress(f.read())))
+print([n for n in idx if "Monday" in n])       # -> images/Overlays/Monday.png
+```
+
+**处置选项**：① 保留（一周七天是国人高认知词，花体是视觉风格资产，通常最优）；
+② 确要中文：提取 PNG → 原位叠中文（思源黑体）→ 以**同名松散文件**放回
+`game/images/Overlays/`，Ren'Py 磁盘文件优先于 rpa（改完必须实跑验证覆盖生效）；
+③ 换成文本渲染（重写 screen/`show` 语句）——动游戏逻辑，更新会冲突，不建议。
+
+另注：`Day [totaldays]` 这类走 `_()` 的 HUD 文本才归翻译系统管，别和美术横幅混淆。
+
 ### 设默认语言用 `config.default_language`，别用 `config.language`（2026-10-11 Dissonance 0.14 实测）
 想让游戏「首次启动就是中文」，直觉会写 `define config.language = "schinese"`——这会**永久锁死语言**：引擎 `renpy/common/00start.rpy` 的 `_init_language()` 算的是
 

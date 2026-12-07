@@ -309,6 +309,41 @@ class TestEscapeAwareExtraction(unittest.TestCase):
         self.assertEqual(len(res), 1)
         self.assertEqual(res[0]["text"], self.ESC_DECODED)
 
+    def test_ui_text_python_dict_long_text(self):
+        """init python 里的资料长文（bio_data）必须被点名。
+
+        2026-12-06 AfterDark 实测：112 行角色介绍由 screen 循环渲染，
+        既不在 say 里也没有 text 语句，ui/untranslated/tlcoverage 三项全绿。
+        """
+        lines = [
+            "init python:",
+            "    bio_data = {",
+            '        "Autumn": {',
+            '            "Description":"Your adopted sister with a tomboyish '
+            'personality and a big heart."},',
+            '            "Sexuality":"Straight",',
+            "        },",
+            "    }",
+            "",
+            "screen bio():",
+            '    text "Autumn"',
+        ]
+        res = ui.check_python_literals(lines, REL)
+        self.assertEqual(len(res), 1, res)
+        self.assertIn("Description", res[0]["text"])
+        self.assertEqual(res[0]["line"], 4)
+
+    def test_ui_text_python_short_value_not_flagged(self):
+        """单词/短值（Sexuality: Straight）不是正文，别刷屏。"""
+        lines = [
+            "init python:",
+            "    data = {",
+            '        "Sexuality":"Straight",',
+            '        "Path":"images/bg/room.png",',
+            "    }",
+        ]
+        self.assertEqual(ui.check_python_literals(lines, REL), [])
+
     def test_auto_menu_choices_escaped(self):
         res = auto.check_menu_choices(
             ["menu:", '    "He said \\"stop\\" loudly.":', "        jump end"], REL

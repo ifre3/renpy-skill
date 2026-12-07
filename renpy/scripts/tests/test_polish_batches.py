@@ -27,6 +27,8 @@ polish_state.json 维护批次状态」，但此前没有任何脚本产出它�
     python -m unittest test_polish_batches -v
 """
 
+import contextlib
+import io
 import json
 import os
 import sys
@@ -191,6 +193,43 @@ class TestLedgerIdempotency(unittest.TestCase):
             self.assertEqual(len(st["batches"]), n,
                              "重复运行让账本膨胀了——未消费批次应被重排而非追加")
 
+    def test_consumed_entries_excluded_from_candidates(self):
+        """已消费的行不能再进候选批（批级 first-anchor 去重挡不住行级重叠）。"""
+        with tempfile.TemporaryDirectory() as d:
+            entries = [_e("a.rpy", i, "s1") for i in range(1, 21)]
+            pool = os.path.join(d, "pool.json")
+            cand = os.path.join(d, "cand.json")
+            Path(pool).write_text(json.dumps(entries, ensure_ascii=False),
+                                  encoding="utf-8")
+
+            def run(lines, state=None):
+                Path(cand).write_text(json.dumps(
+                    [{"file": "a.rpy", "line": i, "hits": ["书面词:此外"]}
+                     for i in lines], ensure_ascii=False), encoding="utf-8")
+                if state is not None:
+                    Path(d, "polish_state.json").write_text(
+                        json.dumps(state, ensure_ascii=False), encoding="utf-8")
+                old = sys.argv
+                sys.argv = ["plan_batches.py", "--pool", pool,
+                            "--candidates", cand, "-o", d, "--batch-size", "20",
+                            "--no-skip-unchanged"]
+                try:
+                    P.main()
+                finally:
+                    sys.argv = old
+                return json.loads(Path(d, "polish_state.json").read_text(
+                    encoding="utf-8"))
+
+            st = run([1, 2])
+            st["batches"][0]["consumed"] = True
+            st2 = run([1, 2, 3], st)
+            fresh = [b for b in st2["batches"] if not b["consumed"]]
+            self.assertEqual(len(fresh), 1)
+            batch = json.loads(Path(d, fresh[0]["json"]).read_text(
+                encoding="utf-8"))
+            lines = {e["line"] for e in batch}
+            self.assertEqual(lines, {3}, "已消费行 1/2 又进了新批，会重润")
+
     def test_batch_files_written(self):
         with tempfile.TemporaryDirectory() as d:
             entries = [_e("a.rpy", i, "s1") for i in range(1, 201)]
@@ -216,11 +255,24 @@ class TestPromptContent(unittest.TestCase):
         self.assertIn("同一场景", md)
 
     def test_prev_terms_carried_over(self):
-        """跨批术语必须带过去，否则术语会漂移。"""
+        """跨批术语必须带过去，否则术语会漂移；且必须声明快照可能过时、
+        与正本冲突时以正本为准（2026-11-25：Dissonance 内嵌列表仍写
+        Nao 保留拉丁名，正本已改奈绪）。"""
         items = [_e("a.rpy", 1, "s1")]
         md = P.render_prompt(2, items, ["s1"], False, [],
                              ["敦子→Atsuko"], None)
         self.assertIn("敦子→Atsuko", md)
+        self.assertIn("快照", md)
+        self.assertIn("正本为准", md)
+
+    def test_tl_hint_rendered_for_orig_lookup(self):
+        """tl_hint 传入时写进 prompt，供审稿者读原文注释核语义；不传不出现。"""
+        items = [_e("a.rpy", 1, "s1")]
+        md = P.render_prompt(1, items, ["s1"], False, [], [], None,
+                             allow=frozenset(), tl_hint="game/tl/schinese")
+        self.assertIn("game/tl/schinese", md)
+        md2 = P.render_prompt(1, items, ["s1"], False, [], [], None)
+        self.assertNotIn("tl 根目录", md2)
 
     def test_prompt_lists_all_entries(self):
         items = [_e("a.rpy", i, "s1") for i in range(1, 11)]
@@ -255,6 +307,273 @@ class TestNativeFluencyPrompt(unittest.TestCase):
                        context="/p/.cache/polish/context.md")
         self.assertIn("全局上下文", md2)
         self.assertIn("context.md", md2)
+
+
+class TestAdaptiveIntensity(unittest.TestCase):
+    """按批自适应审稿力度（2026-11-29）：判据只数「书面词:」前缀的命中占比。"""
+
+    def _item(self, hits):
+        return {"file": "a.rpy", "line": 1, "type": "tb",
+                "orig": "Hi", "trans": "嗨", "hits": hits}
+
+    def test_dense_when_written_words_dominate(self):
+        items = [self._item(["书面词:随即"]) for _ in range(4)]
+        items.append(self._item(["被动句"]))
+        level, diag = P.classify_intensity(items)
+        self.assertEqual(level, "dense")
+        self.assertGreaterEqual(diag["ratio"], P.INTENSITY_DENSE_RATIO)
+
+    def test_low_when_few_written_words(self):
+        items = [self._item(["书面词:然而"]) for _ in range(1)]
+        items += [self._item(["被动句"]) for _ in range(6)]
+        level, diag = P.classify_intensity(items)
+        self.assertEqual(level, "low")
+        self.assertLessEqual(diag["ratio"], P.INTENSITY_LOW_RATIO)
+
+    def test_normal_in_between(self):
+        items = [self._item(["书面词:随即"]) for _ in range(2)]
+        items += [self._item(["被动句"]) for _ in range(3)]
+        self.assertEqual(P.classify_intensity(items)[0], "normal")
+
+    def test_no_hits_signal_defaults_normal(self):
+        items = [{"file": "a.rpy", "line": 1, "type": "tb",
+                  "orig": "Hi", "trans": "嗨"} for _ in range(3)]
+        level, diag = P.classify_intensity(items)
+        self.assertEqual(level, "normal")
+        self.assertEqual(diag["signal"], "none")
+
+    def test_structure_hits_not_counted_as_written(self):
+        """结构级前缀不算书面词——避免「进行/在…方面」把档位误推到 dense。"""
+        items = [self._item(["书面结构:进行+动词"]) for _ in range(5)]
+        self.assertEqual(P.classify_intensity(items)[0], "low")
+
+    def test_prompt_std_section_switches_by_level(self):
+        items = [_e("a.rpy", 1, "s1")]
+        dense = P.render_prompt(1, items, ["s1"], False, [], [], None,
+                                intensity="dense")
+        low = P.render_prompt(1, items, ["s1"], False, [], [], None,
+                              intensity="low")
+        normal = P.render_prompt(1, items, ["s1"], False, [], [], None)
+        self.assertIn("整段重写", dense)
+        self.assertIn("段级问题", dense)
+        self.assertIn("防守式最小改动", low)
+        self.assertIn("读着别扭", normal)
+        self.assertNotIn("整段重写", normal)
+
+    def test_guards_shared_across_all_levels(self):
+        """三档共享护栏：换的是「改多少」，不是「能不能改语义」。"""
+        items = [_e("a.rpy", 1, "s1")]
+        for level in P.INTENSITY_LEVELS:
+            md = P.render_prompt(1, items, ["s1"], False, [], [], None,
+                                 intensity=level)
+            for needle in ("语义方向不得翻转", "默认口语化", "语域跟随角色",
+                           "口语化 ≠ 网络梗", "习语不逐字直译",
+                           "隐含信息不显化", "不要 AI 套话", "语义敏感改动先读原文",
+                           "只做一轮"):
+                self.assertIn(needle, md, f"{level} 缺护栏: {needle}")
+
+    def test_ledger_records_intensity(self):
+        with tempfile.TemporaryDirectory() as d:
+            pool = os.path.join(d, "pool.json")
+            cands = os.path.join(d, "cands.json")
+            entries = [_e("a.rpy", i, "s1", trans="然而他随即离开了。")
+                       for i in range(1, 21)]
+            Path(pool).write_text(json.dumps(entries, ensure_ascii=False),
+                                  encoding="utf-8")
+            Path(cands).write_text(json.dumps(
+                [{"file": "a.rpy", "line": i, "hits": ["书面词:随即"]}
+                 for i in range(1, 21)], ensure_ascii=False), encoding="utf-8")
+            argv = ["plan_batches.py", "--pool", pool, "--candidates", cands,
+                    "-o", d, "--batch-size", "50"]
+            old = sys.argv
+            sys.argv = argv
+            try:
+                P.main()
+            finally:
+                sys.argv = old
+            st = json.loads(Path(d, "polish_state.json").read_text(encoding="utf-8"))
+            self.assertTrue(st["batches"])
+            for b in st["batches"]:
+                self.assertEqual(b["intensity"], "dense")
+                self.assertIn("ratio", b["intensity_diag"])
+            # hits 不能污染回填锚点
+            batch = json.loads(Path(d, st["batches"][0]["json"]).read_text(
+                encoding="utf-8"))
+            self.assertTrue(all("hits" not in e and "score" not in e
+                                for e in batch))
+
+
+class TestStyleCard(unittest.TestCase):
+    """风格卡注入（2026-12-06）：决定「本项目该口语到什么程度」。
+
+    回归背景：``translation_workflow.md`` 声称风格卡「每批提示词注入」，但
+    ``render_prompt`` 没有任何 style 入口——``.cache/style.md`` 只躺在文档里，
+    语域跟随角色全靠模型自己从上下文猜说话人。缺卡时「口语化」会被当成全角色
+    拉平，教授、贵族、书信也变学生腔；有卡时项目级规则压过默认口癖判断。
+    """
+
+    CARD = "语体：对白口语；教授与书信场景保持书面。\n称谓：用「您」。"
+
+    def test_injected_before_default_judgement(self):
+        items = [_e("a.rpy", 1, "s1")]
+        md = P.render_prompt(1, items, ["s1"], False, [], [], None,
+                             style_card=self.CARD)
+        self.assertIn("风格卡", md)
+        self.assertIn("教授与书信场景保持书面", md)
+        # 顺序也要紧：卡必须写在「默认口语化」之前，且声明压过默认判断，
+        # 否则模型先信默认口癖，卡就成了事后注解。
+        self.assertLess(md.index("风格卡"), md.index("默认口语化"))
+        self.assertIn("以本卡为准", md)
+
+    def test_absent_by_default(self):
+        items = [_e("a.rpy", 1, "s1")]
+        md = P.render_prompt(1, items, ["s1"], False, [], [], None)
+        self.assertNotIn("风格卡", md)
+
+    def test_shared_across_levels(self):
+        items = [_e("a.rpy", 1, "s1")]
+        for level in P.INTENSITY_LEVELS:
+            md = P.render_prompt(1, items, ["s1"], False, [], [], None,
+                                 intensity=level, style_card=self.CARD)
+            self.assertIn("风格卡", md, f"{level} 缺风格卡")
+
+    def test_truncated(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d, "style.md")
+            p.write_text("语" * (P.STYLE_CARD_MAX_CHARS + 50), encoding="utf-8")
+            got = P.read_style_card(p)
+            self.assertLessEqual(len(got), P.STYLE_CARD_MAX_CHARS + 20)
+            self.assertIn("已截断", got)
+
+    def test_probed_from_project_root(self):
+        with tempfile.TemporaryDirectory() as d:
+            cache = Path(d, ".cache")
+            cache.mkdir()
+            (cache / "style.md").write_text(self.CARD, encoding="utf-8")
+            out = cache / "polish"
+            out.mkdir()
+            self.assertEqual(P.find_style_card(out).resolve(),
+                             (cache / "style.md").resolve())
+
+    def test_cli_injects_into_prompt_and_ledger(self):
+        with tempfile.TemporaryDirectory() as d:
+            pool = Path(d, "pool.json")
+            pool.write_text(json.dumps([_e("a.rpy", i, "s1") for i in range(1, 6)],
+                                       ensure_ascii=False), encoding="utf-8")
+            card = Path(d, "style.md")
+            card.write_text(self.CARD, encoding="utf-8")
+            old = sys.argv
+            sys.argv = ["plan_batches.py", "--pool", str(pool),
+                        "--style", str(card), "--batch-size", "50",
+                        "-o", str(Path(d, "polish"))]
+            try:
+                P.main()
+            finally:
+                sys.argv = old
+            prompt = Path(d, "polish", "batch_001.prompt.md").read_text(
+                encoding="utf-8")
+            self.assertIn("教授与书信场景保持书面", prompt)
+            st = json.loads(Path(d, "polish", "polish_state.json").read_text(
+                encoding="utf-8"))
+            self.assertEqual(st["style_card"], str(card))
+
+    def test_cli_warns_when_missing(self):
+        """缺卡不静默：语体没定就得让调用方看见，否则全靠默认口味碰运气。"""
+        with tempfile.TemporaryDirectory() as d:
+            pool = Path(d, "pool.json")
+            pool.write_text(json.dumps([_e("a.rpy", 1, "s1")], ensure_ascii=False),
+                            encoding="utf-8")
+            old = sys.argv
+            sys.argv = ["plan_batches.py", "--pool", str(pool),
+                        "-o", str(Path(d, "polish"))]
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    P.main()
+            finally:
+                sys.argv = old
+            self.assertIn("未找到风格卡", buf.getvalue())
+
+
+class TestControlSample(unittest.TestCase):
+    """控制样本：从候选同文件的非候选行确定性抽样，用于估筛行漏检率。"""
+
+    def _pool(self, n=30, fname="a.rpy"):
+        return [_e(fname, i, "s1", trans=f"译文{i}") for i in range(1, n + 1)]
+
+    def test_deterministic_with_seed(self):
+        pool = self._pool()
+        wanted = {("a.rpy", i) for i in range(1, 11)}
+        a = P.select_control_sample(pool, wanted, 5, 7)
+        b = P.select_control_sample(pool, wanted, 5, 7)
+        self.assertEqual([e["line"] for e in a], [e["line"] for e in b])
+        self.assertEqual(len(a), 5)
+
+    def test_excludes_candidates_and_unreviewable(self):
+        pool = self._pool()
+        pool += [_e("a.rpy", 31, "s1", trans=""),
+                 _e("a.rpy", 32, "s1", trans="...")]
+        wanted = {("a.rpy", i) for i in range(1, 11)}
+        picked = P.select_control_sample(pool, wanted, 50, 7)
+        lines = {e["line"] for e in picked}
+        self.assertFalse(lines & set(range(1, 11)))
+        self.assertNotIn(31, lines)
+        self.assertNotIn(32, lines)
+
+    def test_scope_is_candidate_files(self):
+        pool = self._pool(20, "a.rpy") + self._pool(20, "b.rpy")
+        wanted = {("a.rpy", i) for i in range(1, 6)}
+        picked = P.select_control_sample(pool, wanted, 10, 7)
+        self.assertTrue(picked)
+        self.assertTrue(all(e["file"] == "a.rpy" for e in picked))
+
+    def test_capped_by_available(self):
+        pool = self._pool(3)
+        picked = P.select_control_sample(pool, {("a.rpy", 1)}, 50, 7)
+        self.assertEqual(len(picked), 2)
+
+    def test_prompt_has_control_note(self):
+        items = [_e("a.rpy", 1, "s1")]
+        md = P.render_prompt(0, items, ["s1"], False, [], [], None, control=True)
+        self.assertIn("控制样本", md)
+        self.assertIn("被筛行器选中", md)
+        normal = P.render_prompt(1, items, ["s1"], False, [], [], None)
+        self.assertNotIn("控制样本", normal)
+
+    def test_bookish_examples_present(self):
+        md = P.render_prompt(1, [_e("a.rpy", 1, "s1")], ["s1"], False, [], [], None)
+        self.assertIn("『随即』→『马上』", md)
+        self.assertIn("『进行确认』→『确认』", md)
+
+    def test_cli_writes_control_without_touching_batches(self):
+        with tempfile.TemporaryDirectory() as d:
+            pool = os.path.join(d, "pool.json")
+            cands = os.path.join(d, "cands.json")
+            entries = self._pool(30)
+            Path(pool).write_text(json.dumps(entries, ensure_ascii=False),
+                                  encoding="utf-8")
+            Path(cands).write_text(json.dumps(
+                [{"file": "a.rpy", "line": i, "hits": ["书面词:随即"]}
+                 for i in range(1, 11)], ensure_ascii=False), encoding="utf-8")
+            argv = ["plan_batches.py", "--pool", pool, "--candidates", cands,
+                    "-o", d, "--batch-size", "50", "--control-sample", "5",
+                    "--control-seed", "7"]
+            old = sys.argv
+            sys.argv = argv
+            try:
+                P.main()
+            finally:
+                sys.argv = old
+            st = json.loads(Path(d, "polish_state.json").read_text(encoding="utf-8"))
+            self.assertEqual(st["control"]["count"], 5)
+            ctrl = json.loads(Path(d, "control_001.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(ctrl), 5)
+            self.assertFalse({e["line"] for e in ctrl} & set(range(1, 11)))
+            self.assertTrue(all("hits" not in e for e in ctrl))
+            for b in st["batches"]:
+                batch = json.loads(Path(d, b["json"]).read_text(encoding="utf-8"))
+                self.assertFalse({e["line"] for e in batch}
+                                 & {e["line"] for e in ctrl})
 
 
 class TestPromptIsScriptNotTable(unittest.TestCase):
@@ -514,6 +833,77 @@ class TestPolishStructureGate(unittest.TestCase):
     def test_structure_diff_helper_reports_both_directions(self):
         problems = M.structure_diff('"{i}x{/i} [a]"', '"{i}х{/i} [a] [b]"')
         self.assertTrue(any("多" in p for p in problems), problems)
+
+
+class TestBudgetContextIncremental(unittest.TestCase):
+    """2026-11-23 效率改造的契约：预算切批 / 候选上下文 / 增量指纹 / 白名单豁免。"""
+
+    def _entries(self, n, text="嗯", scene="s1", fname="a.rpy", start=1):
+        return [{"file": fname, "line": start + i, "type": "tl", "orig": "ok",
+                 "trans": text, "scene": scene} for i in range(n)]
+
+    def test_max_chars_packs_short_scenes_beyond_row_limit(self):
+        """短对白批按体量装批：200 行短句在预算内合成一批，纯行数模式则要两批。"""
+        segs = [((f"f{i}.rpy", f"s{i}"), self._entries(40, "嗯")) for i in range(5)]
+        self.assertEqual(len(P.plan(segs, 150)), 2)
+        self.assertEqual(len(P.plan(segs, 150, 200)), 1)
+
+    def test_max_chars_still_splits_oversized_scene(self):
+        """单场景超预算：按条切且标 split，不漏行。"""
+        segs = [(("f.rpy", "big"), self._entries(400, "这是一句十个字的译文"))]
+        batches = P.plan(segs, 150, 1000)
+        self.assertEqual(sum(len(b[0]) for b in batches), 400)
+        self.assertTrue(all(b[2] for b in batches))
+        self.assertTrue(len(batches) >= 4)
+
+    def test_plan_keeps_legacy_behavior_without_budget(self):
+        segs = [(("f.rpy", "s1"), self._entries(120)), (("f.rpy", "s2"), self._entries(120))]
+        batches = P.plan(segs, 150)
+        self.assertEqual([len(b[0]) for b in batches], [120, 120])
+        self.assertFalse(any(b[2] for b in batches))
+
+    def test_allowlisted_residue_no_longer_tier_b(self):
+        e = {"file": "a.rpy", "line": 1, "orig": "Sumu said hi.", "trans": "Sumu 说你好。"}
+        self.assertEqual(P.classify_entry(e)[0], "B")
+        self.assertEqual(P.classify_entry(e, {"sumu"})[0], "A")
+
+    def test_partially_allowlisted_residue_still_tier_b(self):
+        e = {"file": "a.rpy", "line": 1, "orig": "Sumu said hello.",
+             "trans": "Sumu 说 hello。"}
+        self.assertEqual(P.classify_entry(e, {"sumu"})[0], "B")
+
+    def test_attach_context_only_within_same_scene(self):
+        rows = self._entries(3, "第一句", scene="s1", start=1)
+        rows += self._entries(2, "另一场", scene="s2", start=10)
+        P.attach_context(rows, 1)
+        self.assertEqual(rows[1]["ctx_prev"], "第一句")
+        self.assertEqual(rows[1]["ctx_next"], "第一句")
+        self.assertNotIn("ctx_next", rows[2])       # 末句没有后继（不跨场景）
+        self.assertNotIn("ctx_prev", rows[3])       # 另一场景首句不接上一场
+
+    def test_context_disabled_by_zero(self):
+        rows = self._entries(2)
+        P.attach_context(rows, 0)
+        self.assertNotIn("ctx_next", rows[0])
+
+    def test_file_digests_track_content_changes(self):
+        rows = self._entries(3)
+        before = P.file_digests(rows)
+        rows[1]["trans"] = "改了"
+        after = P.file_digests(rows)
+        self.assertNotEqual(before["a.rpy"], after["a.rpy"])
+
+    def test_allowlist_loader_reads_project_cache(self):
+        sys.path.insert(0, os.path.join(_TOOLS, "shared"))
+        from allowlist import load_allowlist_set
+        root = Path(tempfile.mkdtemp())
+        cache = root / ".cache"
+        cache.mkdir()
+        (cache / "glossary_allowlist.json").write_text(
+            json.dumps({"src": ["Sumu", "koikatsu"]}), encoding="utf-8")
+        allow, path = load_allowlist_set(root)
+        self.assertEqual(allow, {"sumu", "koikatsu"})
+        self.assertTrue(path and path.name == "glossary_allowlist.json")
 
 
 if __name__ == "__main__":

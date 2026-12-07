@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""入口与仓库卫生契约（2026-11-23 补，落地 README 维护约定 #4 / #6 / #9）。
+
+把原本只写在文档里、靠自觉维护的约定变成测试：
+
+1. **SKILL.md 主表行数上限**——入口是常驻上下文，必须保持「路由」性质。字节数
+   会随功能增长必然突破任何固定阈值（历史：15KB 预算逼得每加一行都砍正文），
+   故改守行数：它跟「意图类别数」走，增长远慢于功能点。
+2. **SKILL.md description 长度上限**——description 同样常驻，挡住「穷举症状关键词」
+   式膨胀（收录判据：覆盖意图类别即可）。
+3. **SKILL.md 不放代码块**——代码片段与论据下沉 references（唯一出处纪律）。
+   历史上 gui.rpy 片段同时躺在 SKILL.md 与 typography.md 两处。
+4. **根目录卫生**——分发白名单（package.py INCLUDE_DIRS）之外的根目录必须
+   进 .gitignore（本机留档/过程区声明）。只强制「声明或移走」，不删任何文件。
+
+运行::
+
+    cd renpy/scripts/tests
+    python -m unittest test_conventions -v
+"""
+
+import fnmatch
+import importlib.util
+import os
+import re
+import unittest
+
+_HERE = os.path.dirname(os.path.abspath(__file__))          # scripts/tests
+_TOOLS = os.path.dirname(_HERE)                            # scripts
+_SKILL_ROOT = os.path.dirname(_TOOLS)                      # renpy
+_REPO_ROOT = os.path.dirname(_SKILL_ROOT)                  # 仓库根
+
+_SKILL_MD = os.path.join(_SKILL_ROOT, "SKILL.md")
+
+# 入口结构约束（替代已废弃的字节预算 15_000）。字节数会随功能增长必然突破
+# 任何固定阈值，还逼人周期性砍正文；结构约束守住「入口=路由」的本质，
+# 与内容体积解耦。要涨上限先问：新增的是不是又一条意图路由？
+MAX_MAIN_TABLE_ROWS = 26   # 「你说 → 它做」主表数据行；当前 24，留 2 行余量
+MAX_DESCRIPTION_CHARS = 220  # frontmatter description；当前 172，留约 25% 余量
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _load_package():
+    """加载仓库根的 package.py，复用它的分发白名单（单点维护）。"""
+    spec = importlib.util.spec_from_file_location(
+        "_package_conventions", os.path.join(_REPO_ROOT, "package.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestSkillEntryBudget(unittest.TestCase):
+    """守「入口 = 路由」的结构，不守字节数——体积会随功能增长，结构不会。"""
+
+    def test_main_table_row_limit(self):
+        """主表每一条 = 一条意图路由；行数失控说明入口在退化成知识库。"""
+        lines = _read(_SKILL_MD).splitlines()
+        try:
+            start = next(
+                i for i, l in enumerate(lines)
+                if l.strip() == "## 你说 → 它做"
+            )
+        except StopIteration:
+            self.fail("SKILL.md 找不到「## 你说 → 它做」主表")
+        rows = []
+        for line in lines[start + 1:]:
+            if line.startswith("## "):
+                break
+            if line.lstrip().startswith("|"):
+                rows.append(line)
+        # 扣掉表头行 + 分隔行 = 数据行
+        data_rows = max(0, len(rows) - 2)
+        self.assertLessEqual(
+            data_rows, MAX_MAIN_TABLE_ROWS,
+            f"SKILL.md 主表 {data_rows} 行，超上限 {MAX_MAIN_TABLE_ROWS}。"
+            f"主表每行 = 一条意图路由；新意图优先合并进既有行，论据下沉 "
+            f"references（维护约定 #9）。确需扩表，改 MAX_MAIN_TABLE_ROWS "
+            f"并在 CHANGELOG 记一行理由。",
+        )
+
+    def test_description_length_limit(self):
+        """description 覆盖意图类别即可，不穷举症状关键词。"""
+        m = re.search(r'^description:\s*"(.*)"\s*$', _read(_SKILL_MD), re.M)
+        self.assertIsNotNone(m, "SKILL.md 找不到 description 字段")
+        n = len(m.group(1))
+        self.assertLessEqual(
+            n, MAX_DESCRIPTION_CHARS,
+            f"SKILL.md description {n} 字符，超上限 {MAX_DESCRIPTION_CHARS}。"
+            f"description 只需覆盖意图类别，症状关键词交给主表行；"
+            f"确需扩写，改 MAX_DESCRIPTION_CHARS 并在 CHANGELOG 记理由。",
+        )
+
+    def test_skill_md_has_no_code_fences(self):
+        fences = [
+            i for i, line in enumerate(_read(_SKILL_MD).splitlines(), 1)
+            if line.lstrip().startswith("```")
+        ]
+        self.assertEqual(
+            fences, [],
+            f"SKILL.md 出现代码块（行 {fences}）——可复制片段唯一出处在 "
+            f"references（如 typography.md 七），入口只留链接（维护约定 #4/#9）。",
+        )
+
+
+class TestRootHygiene(unittest.TestCase):
+    def test_root_dirs_whitelisted_or_gitignored(self):
+        """白名单外的根目录必须被 .gitignore 声明为本机区。
+
+        分发端早由 package.py 白名单保证干净；缺的是工作端同一条纪律——
+        会话残留、工具缓存、过程产物不能以「未声明」状态躺在仓库根。
+        """
+        pkg = _load_package()
+        allowed = set(pkg.INCLUDE_DIRS) | {".git"}
+        patterns = []
+        for line in _read(os.path.join(_REPO_ROOT, ".gitignore")).splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.endswith("/"):
+                patterns.append(line.rstrip("/"))
+        offenders = []
+        for name in sorted(os.listdir(_REPO_ROOT)):
+            if not os.path.isdir(os.path.join(_REPO_ROOT, name)):
+                continue
+            if name in allowed:
+                continue
+            if any(fnmatch.fnmatch(name, p) for p in patterns):
+                continue
+            offenders.append(name)
+        self.assertEqual(
+            offenders, [],
+            f"根目录在白名单外且未进 .gitignore：{offenders}。"
+            f"要么移进 tmp/ / cache/，要么加进 .gitignore 声明为本机留档/过程区"
+            f"（维护约定 #6）。本测试不删文件，只强制声明。",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

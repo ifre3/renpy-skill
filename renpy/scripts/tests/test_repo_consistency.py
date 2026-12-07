@@ -74,7 +74,8 @@ def _load_cli():
 # 不扫的文件及理由：
 # - `CHANGELOG.md`：按日期倒序的流水，历史条目本就该保持写它那天的口径
 # - `cache/`、`tmp/`、`.zcode/`：本机留档区与过程文件，不是仓库结构
-_NOT_SCANNED_DIRS = {"cache", "tmp", ".zcode", "__pycache__"}
+_NOT_SCANNED_DIRS = {"cache", "tmp", ".zcode", "__pycache__",
+                     ".workbuddy"}  # agent 记忆/日志：历史数字不是当前承诺
 _NOT_SCANNED_FILES = {"CHANGELOG.md"}
 
 # 简单声明：正则第 1 组是文档写的数字，末项是它对应的真值来源 key。
@@ -253,26 +254,24 @@ class TestDocsMatchCode(unittest.TestCase):
             f"声明总数 {total.group(1)}（{detail}）",
         )
 
-    def test_total_test_count_agrees_across_docs(self):
-        """三份文档的「总用例数」必须一致。
+    def test_total_test_count_has_single_source(self):
+        """总用例数只写一处：scripts/README.md「回归测试」节。
 
-        这里只做文档间互校（无法在测试内部断言自身用例数——那是 test_count.py
-        的活）。提取不到就报错，不静默跳过。
+        root README 与 SKILL.md 不再硬编码总数（维护约定 #4：数字与知识
+        一样单一出处，其余位置只链接）。历史上三份 copies 靠人肉同步，
+        漂移过两次（217→280、649→668）。「等于现实」由 test_count.py 守。
         """
-        pats = (
-            ("README.md", self.readme, r"(\d+)\s*用例回归测试"),
-            ("renpy/SKILL.md", self.skill, r"纯标准库[，,]\s*(\d+)\s*用例"),
-            ("renpy/scripts/README.md", self.scripts_readme, r"当前\s*(\d+)\s*用例"),
-        )
-        nums = {}
-        for label, text, pat in pats:
-            m = re.search(pat, text)
-            self.assertTrue(m, f"{label} 找不到总用例数，正则需随文档更新")
-            nums[label] = int(m.group(1))
-        self.assertEqual(
-            len(set(nums.values())), 1,
-            f"三份文档的总用例数不一致：{nums}",
-        )
+        m = re.search(r"当前\s*(\d+)\s*用例", self.scripts_readme)
+        self.assertTrue(m, "scripts/README.md 找不到「当前 N 用例」（唯一权威出处）")
+        for label, text, pat in (
+            ("README.md", self.readme, r"\d+\s*用例回归测试"),
+            ("renpy/SKILL.md", self.skill, r"纯标准库[，,]\s*\d+\s*用例"),
+        ):
+            self.assertFalse(
+                re.search(pat, text),
+                f"{label} 又硬编码了总用例数——唯一出处是 scripts/README.md"
+                f"「回归测试」节，其余位置改为链接引用（维护约定 #4）",
+            )
 
 
 class TestReferentialIntegrity(unittest.TestCase):

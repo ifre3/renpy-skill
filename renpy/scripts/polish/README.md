@@ -10,7 +10,8 @@ extract_say.py ──► entries.json（全量条目+锚点）
         ├─► direct_polish.py     ──► direct_fixes.json / direct_report.json
         │                                 （无 API 规则层：机翻味/标点矫正，可 --apply 回填）
         └─► plan_batches.py      ──► batch_NNN.json / .prompt.md / polish_state.json
-                                                └─► merge_polish.py + fixes.json ──► 回填批次
+                                                └─► merge_polish.py + fixes.json
+                                                        └─► review_fixes.py（改动行语义抽检）──► 回填批次
 ```
 
 ## 两层分工：机翻矫正 vs 审稿
@@ -45,7 +46,28 @@ extract_say.py ──► entries.json（全量条目+锚点）
 - **不截断长句**（上限 `SCRIPT_MAX_CHARS = 400`；实测该库最长 orig 200 余字，等于零截断）。旧版一律截到 90 字，39.4% 的行原文被砍半。
 - **`--skip-placeholders`**：跳过 `...` 这类纯占位行（实测占 5.5%），无可审内容却白占批次与注意力。
 - **角色是「中文审稿人」，不是「校对润色者」**：显式写「大部分句子是好的，保持原样」「拿不准就不改」「禁止为了改而改」。
+- **风格卡整段注入**（`--style PATH`，不给则向上探测 `<项目根>/.cache/style.md`，2026-12-06 补）：五条约 200~400 字塞进每批 prompt，位置在「默认口语化」之前并声明「冲突以本卡为准」。缺了它，「口语化」会被当成全角色拉平（教授也改学生腔）；有了它，贵族/书信腔才有项目级依据。**没卡时脚本打 WARN**，不再静默。
 - **只输出改动行**：判断为「不用改」的句子不进 `fixes.json`。`merge_polish.py` 另会把「值与旧译文相同」的条目归入 `[跳过]`——回填与否等价，留着只污染 diff 与统计。
+
+## 控制样本：测筛行漏检率（2026-11-30）
+
+筛行器只能证明「选中的行值得改」，不能证明「没选中的行没问题」。控制样本从
+**候选同文件的非候选行**里确定性抽 N 条，按同一提示词审一遍：
+
+```
+python polish/plan_batches.py --pool entries.json --candidates cands.json \
+    --control-sample 20 --control-seed 42 -o .cache/polish/
+# -> control_001.json / control_001.prompt.md，记在 state.control，不进 batches
+
+python polish/review_fixes.py --audit --pool control_001.json \
+    --fixes control_fixes.json --compare-pool batch_004.json --compare-fixes fixes_004.json
+# 输出两者改动率 + reason 分流 + 差值 pp
+```
+
+判读：控制改动率 << 候选 = 筛行有过滤价值；接近候选 = 筛行几乎没筛掉东西，
+考虑降 `--min-score` 或全量审；控制 > 候选 = 候选规则漏了硬伤/风格问题，先看
+reason（hard 多补硬筛，style 多调提示词/档位）。20 条只做趋势，跨 3~5 批看方向。
+完整判据见 [../../references/translation_polish.md](../../references/translation_polish.md) §14。
 
 ## 零 API 直接润色：`direct_polish.py`
 
@@ -99,3 +121,46 @@ python renpy-tools-cli.py polish --pool .cache/polish/entries.json \
 
 全部不碰 tl 文件，直到 `translate/autotranslate.py apply --overwrite` 才落笔（先 `--dry-run`）。
 策略选择、prompt 要点与 token 成本对照见 [../../references/translation_polish.md](../../references/translation_polish.md)。
+
+## 改动行语义抽检：`review_fixes.py`
+
+结构守恒门查结构，**语义方向翻转它看不见**（2026-11-24 Dissonance 实测：批 096 把主动
+"I start downing drinks" 润成「轮到我**被**灌酒」，批 055 改后逻辑仍断裂——两条都穿过
+全部门禁落了盘）。而「每批随机抽 10 行自审」在改动率 ~10% 的库里大概率抽不到改动行。
+所以抽检必须从 **fixes 改动行**里抽：
+
+```
+python polish/review_fixes.py --pool .cache/polish/batch_096.json \
+    --fixes .cache/polish/fixes_096.json -o .cache/polish/review_096.md
+```
+
+- **方向词信号**（零 token）：新旧译文比对 被/把/让/使/令 与否定词的出现次数差，
+  命中行全部标 ⚠ 入单（信号不是判决——「不错→挺好」也会命中，但「被+1」正是翻转高发形态）。
+- **随机补足**：其余改动行按种子补到 `--n`（默认 5），覆盖无方向词特征的逻辑断裂；`--all` 全量。
+- 核对单 = EN/旧/新对照 + 五项清单（主被动/主语人称/肯否/信息增删/逻辑衔接）。
+  AI 逐条判 pass/fix/revert；错误走**单行修正**（改 fixes → merge → apply），不是再润一轮。
+- 预防层配套：`plan_batches.py` 的 prompt 模板已写入「语义方向不得翻转」护栏
+  （由 `test_review_fixes.py` 钉住）。
+
+## 人工抽样评分：`audit_sample.py`（CLI `tlaudit`）
+
+筛行只证明「被选中的行值得改」，证明不了两件事：**被选中的行里有多少是误报**
+（精度）、**没被选中的行里还剩多少真问题**（漏检）。控制样本只做一次 20 条的
+趋势判断；要跨轮比较质量，用分层抽样 + MQM 记分：
+
+```
+# 1) style/hard/clean 各抽 20 条（同种子同样本；短句只从 style/clean 剔掉）
+python polish/audit_sample.py sample entries.json     --style candidates.json --hard quality_candidates.json     --seed 42 -o audit_001.json --sheet audit_001.md
+
+# 2) 人工/AI 在 audit_001.json 里填 verdict 与 dimension 后汇总
+python polish/audit_sample.py score audit_001_filled.json     -o audit_report.md --json audit_report.json --project-entries 66236
+```
+
+- `verdict`：pass / minor / major / critical；`dimension`：accuracy / fluency /
+  terminology / style / format / pragmatics。判缺陷必须填维度。
+- 汇总给两个率：**应改率**（minor 及以上，衡量筛行精度）与**缺陷率**
+  （major 及以上，衡量真实质量）；按层看：clean 层应改率就是漏检估计。
+- MQM 权重与 `tlcheck --score` 一致（0/1/5/10），并给 Wilson 95% 区间；
+  20~60 条只看趋势，跨 3~5 次看方向。
+- 短句过滤（`--min-chars`，默认 8）只作用于 style/clean：hard 层的漏翻恰恰
+  常出现在短句里，不过滤。

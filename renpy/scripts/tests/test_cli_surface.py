@@ -18,11 +18,11 @@ _CLI = os.path.join(_TOOLS, "renpy-tools-cli.py")
 # 目的是让「新增子命令却忘了写测试」变成一次可见的失败）
 ALL_SUBCOMMANDS = [
     "ui", "misuse", "func", "auto", "duplicate", "button", "label", "type",
-    "lint", "integrity", "untranslated", "charname", "namebox", "crash",
-    "fontcheck", "langcheck", "tlcheck", "fmtlint", "polish",
+    "lint", "integrity", "untranslated", "charname", "termlock", "namebox", "crash",
+    "fontcheck", "langcheck", "tlcheck", "fmtlint", "polish", "tlaudit",
     "linear", "fixtags", "fixcomments", "patchsay", "i18n", "lang", "fonts",
     "langbtn", "perfpanel", "rmsuffix", "urm", "unrpyc", "tablet", "optimize",
-    "typography", "payloadscan", "tlcoverage",
+    "typography", "payloadscan", "tlcoverage", "analyze",
 ]
 
 
@@ -42,7 +42,7 @@ class TestCliSurface(unittest.TestCase):
         cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cli)
         self.assertEqual(sorted(cli.TOOL_SCRIPTS), sorted(ALL_SUBCOMMANDS))
-        self.assertEqual(len(ALL_SUBCOMMANDS), 36)
+        self.assertEqual(len(ALL_SUBCOMMANDS), 39)
 
     def test_list_succeeds(self):
         r = _run(["list"])

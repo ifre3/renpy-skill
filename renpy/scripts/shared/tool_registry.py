@@ -40,6 +40,8 @@ TOOL_SCRIPTS = {
     "integrity": os.path.join("checks", "check_translation_integrity.py"),
     "untranslated": os.path.join("checks", "check_untranslated.py"),
     "charname": os.path.join("checks", "check_charname_translation.py"),
+    # 术语锁：专名该汉化的留英文、人名该留的译中文、正文改了 UI 没改
+    "termlock": os.path.join("checks", "check_term_lock.py"),
     "crash": os.path.join("checks", "check_crash_risks.py"),
     "fontcheck": os.path.join("checks", "check_fonts.py"),
     "langcheck": os.path.join("checks", "check_i18n.py"),
@@ -66,8 +68,11 @@ TOOL_SCRIPTS = {
     "unrpyc": os.path.join(".", "unrpyc.py"),
     "tablet": os.path.join("setup", "patch_android_tablet.py"),
     "optimize": os.path.join("sdk", "optimize_assets.py"),
+    "analyze": os.path.join("sdk", "analyze.py"),
     # ── 润色编排（写批次 JSON/提示词/账本到 -o 目录，不改 tl 文件本身）──
     "polish": os.path.join("polish", "plan_batches.py"),
+    # 人工抽样评分：筛行回答不了「精度/漏检」，这个工具用分层抽样 + MQM 汇总补上
+    "tlaudit": os.path.join("polish", "audit_sample.py"),
 }
 
 #: 非检查器工具的描述（检查器的描述来自 CHECKER.summary，不在此重复）
@@ -88,11 +93,13 @@ TOOL_DESC = {
     "unrpyc": "下载 unrpyc 并反编译 .rpyc",
     "tablet": "安卓平板变体强制补丁（需拷入 SDK 内运行）",
     "optimize": "批量压缩图片/音频（全量降级时退出码 1，见 --help）",
+    "analyze": "项目结构分析（labels/screens/图片/悬空引用，只读）",
     "polish": "润色批次规划：场景感知切批 + 提示词 + 账本（写到 -o，不碰 tl）",
+    "tlaudit": "译文人工抽样评分：分层抽样 + 评分单 + MQM 汇总（只读）",
 }
 
 #: all 的执行顺序（分组只影响 `list` 的展示与 all 的先后，不影响正确性）
-CHECK_GROUP = ["ui", "misuse", "func", "auto", "charname"]
+CHECK_GROUP = ["ui", "misuse", "func", "auto", "charname", "termlock"]
 CRASH_GROUP = ["crash"]
 # 字体/多语言链路测试：只读、吃 <项目>，无 tl 目录时自动降级为提示
 I18N_GROUP = ["fontcheck", "langcheck"]
@@ -116,7 +123,7 @@ STRUCT_GROUP = ["integrity", "label", "type", "duplicate", "button", "typography
 FIX_GROUP = ["fixtags", "fixcomments", "patchsay", "langbtn"]
 #: 润色编排：只读 tl（回扫场景 label）+ 写 -o 目录的批次/提示词/账本。
 #: 不进 all —— 它需要 --pool/--candidates 等专属参数，all 只透传项目路径。
-POLISH_GROUP = ["polish"]
+POLISH_GROUP = ["polish", "tlaudit"]
 SETUP_GROUP = ["i18n", "lang", "fonts", "perfpanel", "rmsuffix", "unrpyc", "tablet", "optimize"]
 
 ALL_GROUP = (CHECK_GROUP + CRASH_GROUP + I18N_GROUP + STRUCT_GROUP
@@ -130,6 +137,7 @@ CHECKER_NAMES = (
     "ui", "misuse", "func", "auto", "duplicate", "button", "label", "type",
     "integrity", "untranslated", "charname", "crash", "fontcheck", "langcheck",
     "tlcheck", "fmtlint", "typography", "payloadscan", "tlcoverage",
+    "termlock",
 )
 
 _CHECKER_CACHE = {}

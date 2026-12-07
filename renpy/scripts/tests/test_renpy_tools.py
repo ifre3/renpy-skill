@@ -539,9 +539,7 @@ class TestRpySyntax(unittest.TestCase):
         self.assertEqual(replaced, "    new '已准备好'")
         line = r"    new 'Quote: \"hi\"'"
         literal = rpy_syntax.parse_new_line(line)
-        replaced = rpy_syntax.replace_literal_content(
-            line, literal, "引号：\"嗨\""
-        )
+        replaced = rpy_syntax.replace_literal_content(line, literal, '引号："嗨"')
         self.assertEqual(replaced, "    new '引号：\"嗨\"'")
 
     def test_missing_target_is_reported(self):
@@ -555,9 +553,7 @@ class TestRpySyntax(unittest.TestCase):
         entry = {"line": 1, "type": "cd", "char": "e", "orig": "Hello"}
         target, literal = autotranslate.find_target_line(lines, entry)
         self.assertEqual(target, 1)
-        replaced = autotranslate.replace_literal_content(
-            lines[target], literal, "你好"
-        )
+        replaced = autotranslate.replace_literal_content(lines[target], literal, "你好")
         self.assertEqual(replaced, '    e "你好" with dissolve')
 
     def test_stale_anchor_is_rejected(self):
@@ -591,9 +587,7 @@ class TestNameboxSynchronizer(unittest.TestCase):
             path = os.path.join(tmp, "strings.rpy")
             with open(path, "w", encoding="utf-8") as stream:
                 stream.write(
-                    'translate schinese strings:\n\n'
-                    '    old "Hina"\n'
-                    '    new ""\n'
+                    'translate schinese strings:\n\n    old "Hina"\n    new ""\n'
                 )
             count = sync.append_translations(
                 path,
@@ -630,10 +624,14 @@ class TestNameboxSynchronizer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "g.json")
             with open(path, "w", encoding="utf-8") as stream:
-                json.dump([
-                    {"原文": "NOT ME", "译文": "不是我", "备注": "可保留英文"},
-                    {"原文": "Eri", "译文": "绘里"},
-                ], stream, ensure_ascii=False)
+                json.dump(
+                    [
+                        {"原文": "NOT ME", "译文": "不是我", "备注": "可保留英文"},
+                        {"原文": "Eri", "译文": "绘里"},
+                    ],
+                    stream,
+                    ensure_ascii=False,
+                )
             mapping, notes = sync.load_glossary_with_notes(path)
             self.assertEqual(mapping, {"NOT ME": "不是我", "Eri": "绘里"})
             self.assertEqual(notes, {"NOT ME": "可保留英文"})
@@ -644,7 +642,8 @@ class TestNameboxSynchronizer(unittest.TestCase):
         sync = self._load_sync()
         self.assertEqual(
             sync.build_target_value("{color=#0f37f2}Niwa{/color}", "丹羽"),
-            "{color=#0f37f2}丹羽{/color}")
+            "{color=#0f37f2}丹羽{/color}",
+        )
         self.assertEqual(sync.build_target_value("Iito", "饭户"), "饭户")
         self.assertIsNone(sync.build_target_value("{b}Fox{/b} the Fox", "狐狸"))
 
@@ -655,8 +654,14 @@ class TestNameboxSynchronizer(unittest.TestCase):
             path = os.path.join(tmp, "zz_namebox.rpy")
             count = sync.write_namebox_file(
                 path,
-                [("script.rpy", 3, "{color=#0f37f2}Niwa{/color}",
-                  "{color=#0f37f2}丹羽{/color}")],
+                [
+                    (
+                        "script.rpy",
+                        3,
+                        "{color=#0f37f2}Niwa{/color}",
+                        "{color=#0f37f2}丹羽{/color}",
+                    )
+                ],
                 "schinese",
             )
             self.assertEqual(count, 1)
@@ -758,9 +763,7 @@ class TestImprovedScanningAndIntegrity(unittest.TestCase):
             self.assertEqual(items[0]["char"], "mmc")
 
     def test_duplicate_variable_count_is_checked(self):
-        errors = integrity.check_pair(
-            "[name] and [name]", "你好 [name]", 1, "test.rpy"
-        )
+        errors = integrity.check_pair("[name] and [name]", "你好 [name]", 1, "test.rpy")
         self.assertIn("LOST_VAR", [error["type"] for error in errors])
 
     def test_repeated_tag_count_is_checked(self):
@@ -776,13 +779,13 @@ class TestImprovedScanningAndIntegrity(unittest.TestCase):
         self.assertIn("EXTRA_TAG", [error["type"] for error in errors])
 
     def test_escaped_brackets_are_not_variables(self):
-        errors = integrity.check_pair("[[name]] and {{literal}}", "[[名字]] and {{字面}}", 1, "x.rpy")
+        errors = integrity.check_pair(
+            "[[name]] and {{literal}}", "[[名字]] and {{字面}}", 1, "x.rpy"
+        )
         self.assertEqual(errors, [])
 
     def test_mismatched_tag_nesting(self):
-        errors = integrity.check_pair(
-            "{b}bold{/b}", "{b}{i}粗体{/b}{/i}", 1, "x.rpy"
-        )
+        errors = integrity.check_pair("{b}bold{/b}", "{b}{i}粗体{/b}{/i}", 1, "x.rpy")
         self.assertIn("TAG_MISMATCH", [error["type"] for error in errors])
 
     def test_standard_and_custom_paired_tags(self):
@@ -793,18 +796,20 @@ class TestImprovedScanningAndIntegrity(unittest.TestCase):
         ]
         for original, translated in cases:
             with self.subTest(original=original):
-                self.assertEqual(integrity.check_pair(original, translated, 1, "x.rpy"), [])
+                self.assertEqual(
+                    integrity.check_pair(original, translated, 1, "x.rpy"), []
+                )
                 self.assertEqual(
                     autotranslate.validate_translation(original, translated), []
                 )
 
     def test_check_file_arbitrary_speaker_and_missing_target(self):
         content = (
-            'translate schinese one:\n'
+            "translate schinese one:\n"
             '    # mmc "Hello [name!t]"\n'
             '    mmc "你好"\n'
-            '\n'
-            'translate schinese two:\n'
+            "\n"
+            "translate schinese two:\n"
             '    # e "Missing target"\n'
         )
         with tempfile.TemporaryDirectory() as tmp:
@@ -844,9 +849,7 @@ class TestProtectionAndJsonApply(unittest.TestCase):
         self.assertEqual(autotranslate.validate_translation(original, original), [])
 
     def test_complex_interpolation_loss_is_detected(self):
-        errors = integrity.check_pair(
-            "Name [player.names[0]]", "名字", 1, "test.rpy"
-        )
+        errors = integrity.check_pair("Name [player.names[0]]", "名字", 1, "test.rpy")
         self.assertIn("LOST_VAR", [error["type"] for error in errors])
 
     def test_bracket_in_tag_parameter_is_not_interpolation(self):
@@ -868,14 +871,16 @@ class TestProtectionAndJsonApply(unittest.TestCase):
             json_path = os.path.join(tmp, "translations.json")
             with open(json_path, "w", encoding="utf-8") as stream:
                 json.dump(
-                    [{
-                        "file": "test.rpy",
-                        "line": 1,
-                        "type": "cd",
-                        "char": "e",
-                        "orig": "Hello [name!t]",
-                        "trans": "你好 [name!t]",
-                    }],
+                    [
+                        {
+                            "file": "test.rpy",
+                            "line": 1,
+                            "type": "cd",
+                            "char": "e",
+                            "orig": "Hello [name!t]",
+                            "trans": "你好 [name!t]",
+                        }
+                    ],
                     stream,
                     ensure_ascii=False,
                 )
@@ -897,14 +902,16 @@ class TestProtectionAndJsonApply(unittest.TestCase):
             json_path = os.path.join(tmp, "translations.json")
             with open(json_path, "w", encoding="utf-8") as stream:
                 json.dump(
-                    [{
-                        "file": "test.rpy",
-                        "line": 1,
-                        "type": "cd",
-                        "char": "e",
-                        "orig": "Hello [name!t]",
-                        "trans": "你好 [name!t]",
-                    }],
+                    [
+                        {
+                            "file": "test.rpy",
+                            "line": 1,
+                            "type": "cd",
+                            "char": "e",
+                            "orig": "Hello [name!t]",
+                            "trans": "你好 [name!t]",
+                        }
+                    ],
                     stream,
                     ensure_ascii=False,
                 )
@@ -920,14 +927,16 @@ class TestProtectionAndJsonApply(unittest.TestCase):
             json_path = os.path.join(tmp, "translations.json")
             with open(json_path, "w", encoding="utf-8") as stream:
                 json.dump(
-                    [{
-                        "file": "test.rpy",
-                        "line": 1,
-                        "type": "cd",
-                        "char": "e",
-                        "orig": "Hello [name!t]",
-                        "trans": "你好 [name!t]",
-                    }],
+                    [
+                        {
+                            "file": "test.rpy",
+                            "line": 1,
+                            "type": "cd",
+                            "char": "e",
+                            "orig": "Hello [name!t]",
+                            "trans": "你好 [name!t]",
+                        }
+                    ],
                     stream,
                     ensure_ascii=False,
                 )
@@ -949,7 +958,9 @@ class TestAtomicWrite(unittest.TestCase):
             with open(path, "w", encoding="utf-8") as stream:
                 stream.write("original\n")
             atomic_write_text(path, "first\n", backup=True)
-            self.assertEqual(autotranslate.atomic_write_text(path, "second\n", backup=True), None)
+            self.assertEqual(
+                autotranslate.atomic_write_text(path, "second\n", backup=True), None
+            )
             with open(path, encoding="utf-8") as stream:
                 self.assertEqual(stream.read(), "second\n")
             with open(path + ".bak", encoding="utf-8") as stream:
@@ -1032,9 +1043,20 @@ class TestUnifiedCli(unittest.TestCase):
         integrity / label，用户按文档「缺句先跑 all」却拿不到报告。
         """
         cli = self._load_cli()
-        for name in ("ui", "misuse", "func", "auto", "charname", "crash",
-                     "integrity", "label", "type", "duplicate", "button",
-                     "untranslated"):
+        for name in (
+            "ui",
+            "misuse",
+            "func",
+            "auto",
+            "charname",
+            "crash",
+            "integrity",
+            "label",
+            "type",
+            "duplicate",
+            "button",
+            "untranslated",
+        ):
             self.assertIn(name, cli.ALL_GROUP)
 
     def test_all_replaces_project_arg_with_tl_dir_for_untranslated(self):
@@ -1048,11 +1070,11 @@ class TestUnifiedCli(unittest.TestCase):
             os.makedirs(tl)
             calls = {}
 
-            def fake(name, args):
+            def fake(name, args, log_path=None, echo=True):
                 calls[name] = list(args)
-                return 0
+                return 0, ""
 
-            with mock.patch.object(cli, "run_script", side_effect=fake):
+            with mock.patch.object(cli, "run_script_captured", side_effect=fake):
                 cli.main(["all", proj, "-l", "schinese"])
 
             self.assertEqual(calls["untranslated"][0], tl)
@@ -1067,11 +1089,11 @@ class TestUnifiedCli(unittest.TestCase):
             os.makedirs(os.path.join(proj, "game"))
             calls = []
 
-            def fake(name, args):
+            def fake(name, args, log_path=None, echo=True):
                 calls.append(name)
-                return 0
+                return 0, ""
 
-            with mock.patch.object(cli, "run_script", side_effect=fake):
+            with mock.patch.object(cli, "run_script_captured", side_effect=fake):
                 rc = cli.main(["all", proj, "-l", "schinese"])
 
             self.assertEqual(rc, 0)
@@ -1091,11 +1113,11 @@ class TestUnifiedCli(unittest.TestCase):
             os.makedirs(tl)
             calls = {}
 
-            def fake(name, args):
+            def fake(name, args, log_path=None, echo=True):
                 calls[name] = list(args)
-                return 0
+                return 0, ""
 
-            with mock.patch.object(cli, "run_script", side_effect=fake):
+            with mock.patch.object(cli, "run_script_captured", side_effect=fake):
                 cli.main(["all", proj, "-l", "japanese"])
 
             self.assertEqual(calls["untranslated"][0], tl)
@@ -1176,9 +1198,7 @@ class TestParseBlocks(unittest.TestCase):
         self.assertEqual(len(blocks), 1)
         self.assertEqual(blocks[0]["en"], r'c_mc "Tomori said \"hello\""')
         self.assertEqual(blocks[0]["cn"], '秀说"你好"')
-        new_line, count = unify._replace_name_in_dialogue(
-            lines[1], "秀说", "灯里"
-        )
+        new_line, count = unify._replace_name_in_dialogue(lines[1], "秀说", "灯里")
         self.assertEqual(count, 1)
         self.assertEqual(new_line, r'    c_mc "灯里\"你好\""')
 
@@ -1566,11 +1586,30 @@ class TestStepAliases(unittest.TestCase):
         self.assertIsNone(self.mod.normalize_step(None))
 
     def test_alias_table_is_total(self):
-        """别名表闭合：choices 暴露的每个取值都能归一，编号与名称指向同一步"""
+        """别名表闭合：choices 暴露的每个取值都能归一，编号与名称指向同一步。
+
+        2026-11-07 扩表：中文变体是独立的第 4/5 步，不并入默认三步，所以
+        是加别名而不是重编号——1/2/3 的旧命令行必须继续可用。
+        """
         self.assertEqual(
             self.mod.STEP_ALIASES,
-            {"1": 1, "2": 2, "3": 3, "collect": 1, "classify": 2, "unify": 3},
+            {
+                "1": 1,
+                "2": 2,
+                "3": 3,
+                "collect": 1,
+                "classify": 2,
+                "unify": 3,
+                "4": 4,
+                "zh": 4,
+                "zh-discover": 4,
+                "5": 5,
+                "zh-apply": 5,
+            },
         )
+        # 每个取值都必须能归一（防"表里加了、choices 没接"的漏挂）
+        for key, expected in self.mod.STEP_ALIASES.items():
+            self.assertEqual(self.mod.normalize_step(key), expected)
 
 
 # ============================================================================
@@ -1618,9 +1657,9 @@ class TestApplyGlossary(unittest.TestCase):
     def test_basic_replace(self):
         """英文人名应替换为中文译名"""
         glossary = {"Tomori": "灯里", "Nami": "奈美"}
-        text = 'Tomori walked to Nami.'
+        text = "Tomori walked to Nami."
         result = self.at.apply_glossary(text, glossary)
-        self.assertEqual(result, '灯里 walked to 奈美.')
+        self.assertEqual(result, "灯里 walked to 奈美.")
 
     def test_no_substr_match(self):
         """单词边界保护：不误伤子串"""
@@ -1628,8 +1667,8 @@ class TestApplyGlossary(unittest.TestCase):
         # Li 不应匹配 Like 中的 Li
         text = "I like this, Ren said."
         result = self.at.apply_glossary(text, glossary)
-        self.assertNotIn('莉', result)  # Like 不被误伤
-        self.assertIn('莲', result)   # Ren 被替换
+        self.assertNotIn("莉", result)  # Like 不被误伤
+        self.assertIn("莲", result)  # Ren 被替换
 
     def test_case_sensitive(self):
         """大小写敏感：只替换精确匹配"""
@@ -1648,9 +1687,9 @@ class TestApplyGlossary(unittest.TestCase):
     def test_after_tag_protect(self):
         """在标签保护之后替换，不误伤标签占位词"""
         glossary = {"Tomori": "灯里"}
-        text = '{{P1}}Tomori{{P2}} is here.'
+        text = "{{P1}}Tomori{{P2}} is here."
         result = self.at.apply_glossary(text, glossary)
-        self.assertEqual(result, '{{P1}}灯里{{P2}} is here.')
+        self.assertEqual(result, "{{P1}}灯里{{P2}} is here.")
 
     def test_possessive(self):
         """所有格 's 不影响替换"""
@@ -1668,8 +1707,11 @@ class TestApplyGlossary(unittest.TestCase):
     def test_load_glossary_dict_format(self):
         """加载 {en: zh} 格式术语表"""
         import tempfile
+
         glossary = {"Tomori": "灯里", "Nami": "奈美"}
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", delete=False, encoding="utf-8"
+        ) as f:
             json.dump(glossary, f, ensure_ascii=False)
             path = f.name
         result = self.at.load_glossary(path)
@@ -1679,8 +1721,11 @@ class TestApplyGlossary(unittest.TestCase):
     def test_load_glossary_list_format(self):
         """加载 [{en, zh}] 列表格式术语表"""
         import tempfile
+
         glossary = [{"en": "Tomori", "zh": "灯里"}, {"en": "Nami", "zh": "奈美"}]
-        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+        with tempfile.NamedTemporaryFile(
+            "w", suffix=".json", delete=False, encoding="utf-8"
+        ) as f:
             json.dump(glossary, f, ensure_ascii=False)
             path = f.name
         result = self.at.load_glossary(path)
@@ -1709,8 +1754,9 @@ class TestTlCheckBrackets(unittest.TestCase):
 
 class TestSplitInterpFlags(unittest.TestCase):
     def test_plain(self):
-        self.assertEqual(tl_check._split_interp_flags("player_name"),
-                         ("player_name", ""))
+        self.assertEqual(
+            tl_check._split_interp_flags("player_name"), ("player_name", "")
+        )
 
     def test_tflag(self):
         self.assertEqual(tl_check._split_interp_flags("x!t"), ("x", "!t"))
@@ -1764,26 +1810,28 @@ class TestTlCheckCompareNewRules(unittest.TestCase):
         return [typ for _, _, typ, _ in issues]
 
     def test_unclosed_crash(self):
-        self.assertIn("未闭合[插值",
-                      self.issue_types("Hello [name] world", "你好 [名字"))
+        self.assertIn(
+            "未闭合[插值", self.issue_types("Hello [name] world", "你好 [名字")
+        )
 
     def test_unclosed_exempt_when_old_unclosed(self):
         issues = self.issue_types("Bad [open", "坏的 [坏的")
         self.assertNotIn("未闭合[插值", issues)
 
     def test_newline_added(self):
-        self.assertIn("新增换行符",
-                      self.issue_types("Line one\nLine two",
-                                       "第一行\n第二行\n\n第三行"))
+        self.assertIn(
+            "新增换行符",
+            self.issue_types("Line one\nLine two", "第一行\n第二行\n\n第三行"),
+        )
 
     def test_newline_merge_allowed(self):
-        issues = self.issue_types("Line one\nLine two\nLine three",
-                                  "第一行第二行")
+        issues = self.issue_types("Line one\nLine two\nLine three", "第一行第二行")
         self.assertNotIn("新增换行符", issues)
 
     def test_flag_loss(self):
-        self.assertIn("插值旗标丢失",
-                      self.issue_types("Tagged [x!t] name", "旗标 [x] 名字"))
+        self.assertIn(
+            "插值旗标丢失", self.issue_types("Tagged [x!t] name", "旗标 [x] 名字")
+        )
 
     def test_flag_add_allowed(self):
         self.assertEqual(self.issue_types("Hi [x]!", "你好 [x!t]!"), [])
@@ -1791,17 +1839,16 @@ class TestTlCheckCompareNewRules(unittest.TestCase):
 
 class TestTlCheckSpeakerRegex(unittest.TestCase):
     def test_dotted_speaker(self):
-        self.assertIsNotNone(
-            tl_check.COMMENT_DLG_RE.match('# mc.name "Good morning."'))
+        self.assertIsNotNone(tl_check.COMMENT_DLG_RE.match('# mc.name "Good morning."'))
         self.assertIsNotNone(tl_check.DIALOGUE_RE.match('mc.name "早上好。"'))
 
     def test_subscript_speaker(self):
-        self.assertIsNotNone(
-            tl_check.DIALOGUE_RE.match('the_group[0] "算我一个。"'))
+        self.assertIsNotNone(tl_check.DIALOGUE_RE.match('the_group[0] "算我一个。"'))
 
     def test_quoted_speaker(self):
         self.assertIsNotNone(
-            tl_check.COMMENT_DLG_RE.match('# "Janitor" "Who goes there?"'))
+            tl_check.COMMENT_DLG_RE.match('# "Janitor" "Who goes there?"')
+        )
         self.assertIsNotNone(tl_check.DIALOGUE_RE.match('"Janitor" "谁在那儿？"'))
 
     def test_narration_still_matches(self):
@@ -1813,7 +1860,7 @@ class TestTlCheckSpeakerRegex(unittest.TestCase):
         self.assertIsNotNone(tl_check.DIALOGUE_RE.match('extend "Hello."'))
 
     def test_comment_header_not_matched(self):
-        self.assertIsNone(tl_check.COMMENT_DLG_RE.match('# game/script.rpy:15'))
+        self.assertIsNone(tl_check.COMMENT_DLG_RE.match("# game/script.rpy:15"))
 
 
 class TestAutotranslateNewlineRule(unittest.TestCase):
@@ -1822,9 +1869,350 @@ class TestAutotranslateNewlineRule(unittest.TestCase):
         self.assertTrue(any("真实换行" in i for i in issues))
 
     def test_orig_newline_allowed(self):
-        issues = autotranslate.validate_translation("Line one\nLine two",
-                                                    "第一行\n第二行")
+        issues = autotranslate.validate_translation(
+            "Line one\nLine two", "第一行\n第二行"
+        )
         self.assertFalse(any("真实换行" in i for i in issues))
+
+
+class TestVerifyRetryLoop(unittest.TestCase):
+    """校验失败 → 反馈重译闭环（--verify-retries）。
+
+    回归背景（2026-11-07）：校验器能算准「丢了哪个标签」，但旧流程只把它
+    记成 warn 就停手，等于把确定性信号白扔掉。这里锁定三件事：反馈用占位
+    词语言、合格即停、预算耗尽或网络失败都不会比不重译更糟。
+    """
+
+    ENTRY = {"file": "a.rpy", "line": 10, "type": "tb", "orig": "{b}stop{/b}"}
+    PMAP = {"P1": "{b}", "P2": "{/b}"}
+    PROT = "{{P1}}stop{{P2}}"
+
+    def _cfg(self, retries):
+        cfg = dict(autotranslate.DEFAULT_CONFIG)
+        cfg["verify_retries"] = retries
+        cfg["max_retries"] = 0
+        return cfg
+
+    def _run(self, cfg, raw, replies=None, error=None):
+        kwargs = {"side_effect": error} if error else {"side_effect": replies}
+        with mock.patch.object(autotranslate, "call_api", **kwargs) as api:
+            result = autotranslate.repair_entry(
+                cfg, "sys", self.ENTRY, self.PROT, self.PMAP, raw, ["初始问题"]
+            )
+        return result, api
+
+    def test_feedback_speaks_placeholder_language(self):
+        """反馈里的问题必须写成模型看到的 {{P2}}，不能出现 {{{{P2}}}}。"""
+        issues = autotranslate.validate_translation(self.PROT, "{{P1}}stop")
+        text = autotranslate.build_repair_feedback(self.PROT, "{{P1}}stop", issues)
+        self.assertIn("{{P2}}", text)
+        self.assertNotIn("{{{{P2}}}}", text)
+        self.assertIn("上一版输出：{{P1}}stop", text)
+
+    def test_first_attempt_fixes_and_stops(self):
+        cfg = self._cfg(3)
+        (raw, restored, issues, attempts), api = self._run(
+            cfg, "{{P1}}停", replies=['[{"id":0,"text":"{{P1}}停{{P2}}"}]']
+        )
+        self.assertEqual(issues, [])
+        self.assertEqual(restored, "{b}停{/b}")
+        self.assertEqual(attempts, 1)
+        self.assertEqual(api.call_count, 1)
+
+    def test_budget_exhausted_leaves_warn(self):
+        cfg = self._cfg(2)
+        (raw, restored, issues, attempts), api = self._run(
+            cfg,
+            "{{P1}}停",
+            replies=['[{"id":0,"text":"停"}]', '[{"id":0,"text":"停{{P1}}"}]'],
+        )
+        self.assertTrue(issues)
+        self.assertEqual(attempts, 2)
+        self.assertEqual(api.call_count, 2)
+
+    def test_network_error_keeps_previous_version(self):
+        """网络彻底失败：保留上一版并如实带出问题，不比不重译更糟。"""
+        cfg = self._cfg(2)
+        (_raw, restored, issues, attempts), api = self._run(
+            cfg, "{{P1}}停", error=RuntimeError("net down")
+        )
+        self.assertEqual(restored, "{b}停")
+        self.assertEqual(issues, ["初始问题"])
+        self.assertEqual(attempts, 1)
+
+    def test_empty_translation_does_not_consume_budget(self):
+        """空译文属于解析失败，不在这里重译。"""
+        cfg = self._cfg(3)
+        (_raw, _restored, issues, attempts), api = self._run(cfg, None)
+        self.assertEqual(attempts, 0)
+        self.assertEqual(issues, ["初始问题"])
+        api.assert_not_called()
+
+    def test_config_default_and_override(self):
+        self.assertEqual(autotranslate.DEFAULT_CONFIG["verify_retries"], 1)
+
+        class _Args:
+            verify_retries = 3
+
+        self.assertEqual(autotranslate.load_config(_Args())["verify_retries"], 3)
+        self.assertEqual(autotranslate.load_config(None)["verify_retries"], 1)
+
+
+class TestZhVariantSteps(unittest.TestCase):
+    """中文变体两步（zh-discover / zh-apply）。
+
+    回归背景（2026-11-07）：Step 2 的变体只有「含英文原名 / 含标准译名」两种
+    来源，中文↔中文分歧（露西 / 鲁茜）永远掉进 omitted。这里锁定新补的两步：
+    候选必须来自确定性字符证据、噪声要被剪掉、AI 提议必须逐字可查、默认要
+    人工确认、--auto 才按置信度放行。
+    """
+
+    SRC = """# game/script.rpy:10
+translate schinese say_a:
+    # e "Lucy is here."
+    e "鲁茜在这里。"
+# game/script.rpy:12
+translate schinese say_b:
+    # e "I saw Lucy."
+    e "我看见露希了。"
+# game/script.rpy:14
+translate schinese say_c:
+    # e "Lucy said hi."
+    e "露丝打了招呼。"
+# game/script.rpy:16
+translate schinese say_b2:
+    # l "Lucy again."
+    l "露希又说话了。"
+translate schinese strings:
+    old "Lucy"
+    new "鲁茜"
+"""
+
+    def _discover(self, src=None, glossary=None):
+        """在临时 tl 目录跑一遍 zh-discover，返回 (unify, tl_dir, 结果, tempdir)。"""
+        import tempfile
+
+        unify = _import_unify()
+        tmpdir = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, tmpdir, True)
+        tl_dir = os.path.join(tmpdir, "tl", "schinese")
+        os.makedirs(tl_dir)
+        with open(os.path.join(tl_dir, "script.rpy"), "w", encoding="utf-8") as f:
+            f.write(src if src is not None else self.SRC)
+        glossary = glossary or {"Lucy": "露西"}
+        groups_path = os.path.join(tl_dir, ".cache", "groups.json")
+        prompt_path = os.path.join(tl_dir, ".cache", "prompt.md")
+        os.makedirs(os.path.dirname(groups_path), exist_ok=True)
+        result = unify.step4_discover_zh_variants(
+            glossary, tl_dir, groups_path, prompt_path
+        )
+        return unify, tl_dir, result, tmpdir
+
+    def test_candidate_spans_are_edge_aligned(self):
+        """滑窗吞字的形态（看见露 / 见露希）不算候选。"""
+        unify = _import_unify()
+        found = unify.zh_candidate_spans("我看见露希了。", "露西")
+        self.assertIn("露希", found)
+        self.assertNotIn("看见露", found)
+        self.assertNotIn("见露希", found)
+
+    def test_candidate_spans_miss_zero_overlap(self):
+        """零字符重叠的写法脚本不猜——它该出现在 unresolved 里。"""
+        unify = _import_unify()
+        self.assertEqual(unify.zh_candidate_spans("鲁茜在这里。", "露西"), {})
+
+    def test_standard_and_english_residual_are_skipped(self):
+        """已有标准译名、或仍留英文原名的行不进候选池（后者归 Step 2/3）。"""
+        src = """translate schinese say_a:
+    # e "Lucy is here."
+    e "露西在这里。"
+translate schinese say_b:
+    # e "Lucy left."
+    e "Lucy走了。"
+"""
+        _unify, _tl, result, _tmp = self._discover(src=src)
+        self.assertEqual(result["groups"], {})
+
+    def test_discover_marks_noise_and_reviews_real_variants(self):
+        """真变体送审；被更短候选包含的吞字形态标成 noise 不送审。"""
+        _unify, _tl, result, _tmp = self._discover()
+        group = result["groups"]["Lucy"]
+        cands = group["candidates"]
+        self.assertEqual(cands["露希"]["count"], 2)
+        self.assertTrue(cands["露希"]["reviewable"])
+        self.assertTrue(cands["露丝"]["reviewable"])
+        self.assertTrue(cands["露希了"]["noise"])
+        self.assertFalse(cands["露希了"]["reviewable"])
+
+    def test_discover_collects_unresolved_including_strings_block(self):
+        """未识别行要带全 apply 需要的锚点：行号、类型、原文、译文。"""
+        _unify, _tl, result, _tmp = self._discover()
+        unresolved = result["groups"]["Lucy"]["unresolved"]
+        by_type = {ref["type"]: ref for ref in unresolved}
+        self.assertIn("cd", by_type)
+        self.assertIn("on", by_type)  # strings 块的 old/new 也要管
+        cd_ref = by_type["cd"]
+        self.assertEqual(cd_ref["orig"], "Lucy is here.")
+        self.assertEqual(cd_ref["cn"], "鲁茜在这里。")
+        self.assertEqual(cd_ref["char"], "e")
+
+    def test_replace_skips_longer_names(self):
+        """短写法替换不能拆坏更长的已认可写法（露希亚 里的 露希）。"""
+        unify = _import_unify()
+        new_text, count = unify._replace_zh_variant(
+            "露希亚来了，露希走了。", "露希", "露西", {"露希亚"}
+        )
+        self.assertEqual(count, 1)
+        self.assertEqual(new_text, "露希亚来了，露西走了。")
+
+    def test_verdicts_require_confirmation_by_default(self):
+        """默认模式：AI 说有把握也不算数，必须人工标 confirmed。"""
+        unify, tl_dir, result, _tmp = self._discover()
+        groups = result["groups"]
+        verdicts = {
+            "groups": [
+                {
+                    "en": "Lucy",
+                    "verdicts": [
+                        {
+                            "candidate": "露希",
+                            "same_person": True,
+                            "adopt": "露西",
+                            "confidence": 0.99,
+                        },
+                    ],
+                }
+            ]
+        }
+        apply_now, pending, _rejected = unify._resolve_verdicts(
+            groups, verdicts, auto=False, min_confidence=0.9
+        )
+        self.assertEqual(apply_now, {})
+        self.assertEqual(len(pending), 1)
+
+        verdicts["groups"][0]["verdicts"][0]["confirmed"] = True
+        apply_now, pending, _rejected = unify._resolve_verdicts(
+            groups, verdicts, auto=False, min_confidence=0.9
+        )
+        self.assertEqual(list(apply_now), ["Lucy"])
+        self.assertEqual(pending, [])
+
+    def test_auto_mode_uses_confidence_threshold(self):
+        """--auto：只放行置信度达标的，低置信仍然待确认。"""
+        unify, _tl, result, _tmp = self._discover()
+        verdicts = {
+            "groups": [
+                {
+                    "en": "Lucy",
+                    "verdicts": [
+                        {
+                            "candidate": "露希",
+                            "same_person": True,
+                            "adopt": "露西",
+                            "confidence": 0.95,
+                        },
+                        {
+                            "candidate": "露丝",
+                            "same_person": True,
+                            "adopt": "露西",
+                            "confidence": 0.5,
+                        },
+                    ],
+                }
+            ]
+        }
+        apply_now, pending, _rejected = unify._resolve_verdicts(
+            result["groups"], verdicts, auto=True, min_confidence=0.9
+        )
+        applied = [text for text, _adopt, _refs in apply_now["Lucy"]]
+        self.assertEqual(applied, ["露希"])
+        self.assertEqual(len(pending), 1)
+
+    def test_verdicts_reject_writings_absent_from_evidence(self):
+        """AI 提议的写法必须在证据行里逐字出现，否则丢弃（提议权给它，验收权留这里）。"""
+        unify, _tl, result, _tmp = self._discover()
+        verdicts = {
+            "groups": [
+                {
+                    "en": "Lucy",
+                    "suggestions": [
+                        {
+                            "suggest": "鲁茜",
+                            "same_person": True,
+                            "adopt": "露西",
+                            "confidence": 0.9,
+                            "confirmed": True,
+                        },
+                        {
+                            "suggest": "阿露",
+                            "same_person": True,
+                            "adopt": "露西",
+                            "confidence": 0.9,
+                            "confirmed": True,
+                        },
+                    ],
+                }
+            ]
+        }
+        apply_now, _pending, rejected = unify._resolve_verdicts(
+            result["groups"], verdicts, auto=False, min_confidence=0.9
+        )
+        applied = [text for text, _adopt, _refs in apply_now["Lucy"]]
+        self.assertEqual(applied, ["鲁茜"])
+        self.assertTrue(any("阿露" in line for line in rejected))
+
+    def test_step5_emits_apply_batch(self):
+        """落盘走 apply 批次格式：字段齐全，能直接喂 autotranslate apply。"""
+        import json
+
+        unify, tl_dir, result, tmpdir = self._discover()
+        groups_path = os.path.join(tl_dir, ".cache", "groups.json")
+        verdicts_path = os.path.join(tmpdir, "verdicts.json")
+        out_path = os.path.join(tmpdir, "apply.json")
+        with open(verdicts_path, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "groups": [
+                        {
+                            "en": "Lucy",
+                            "verdicts": [
+                                {
+                                    "candidate": "露希",
+                                    "same_person": True,
+                                    "adopt": "露西",
+                                    "confidence": 0.95,
+                                    "confirmed": True,
+                                },
+                            ],
+                        }
+                    ]
+                },
+                f,
+                ensure_ascii=False,
+            )
+
+        rc = unify.step5_build_apply(
+            groups_path, verdicts_path, out_path, auto=False, min_confidence=0.9
+        )
+        self.assertEqual(rc, 0)
+        with open(out_path, encoding="utf-8") as f:
+            entries = json.load(f)
+        self.assertEqual(len(entries), 2)  # 露希 出现在两行
+        first = entries[0]
+        for field in ("file", "line", "type", "orig", "trans"):
+            self.assertIn(field, first)
+        self.assertEqual(first["type"], "cd")
+        self.assertEqual(first["char"], "e")
+        self.assertIn("露西", entries[0]["trans"] + entries[1]["trans"])
+        self.assertNotIn("露希", entries[0]["trans"] + entries[1]["trans"])
+
+    def test_step_aliases_cover_zh_steps(self):
+        unify = _import_unify()
+        self.assertEqual(unify.normalize_step("zh"), 4)
+        self.assertEqual(unify.normalize_step("4"), 4)
+        self.assertEqual(unify.normalize_step("zh-discover"), 4)
+        self.assertEqual(unify.normalize_step("zh-apply"), 5)
+        self.assertEqual(unify.normalize_step("5"), 5)
 
 
 # ============================================================================

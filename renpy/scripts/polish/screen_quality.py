@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""硬性质校筛行：外文残留 / 假名残片 / 半角标点 / 相似度漏翻。
+"""硬性质校筛行：外文残留 / 假名残片 / 半角标点 / 简繁混排 / U+FFFD 缺字 / 相似度漏翻。
 
 与 ``screen_suspicious.py``（翻译腔风格筛行）互补：本脚本只管「机械可判」的
 硬性问题，规则判定经验移植自 LinguaGacha（github.com/neavo/LinguaGacha，
@@ -14,6 +14,10 @@ src/shared/text/translation-quality-rules.ts 等文件，2026-10 摘录）：
   同口径），抓「原文照抄加点料」的局部漏翻——与 screen_suspicious 的
   new==old 检测互补。
 - 假名残片口径与 ``../checks/tl_check.py`` 一致（[ぁ-ヿ]+，汉字不算）。
+- 简繁混排（2026-12-06 新增，schinese 专用）：译文里出现**繁体专用字**即报——
+  简体目标混入繁体是外文残留/假名规则都抓不到的第三种「字形级残留」
+  （AfterDark 0.26 实测 139 行，来自上游翻译模型输出繁体）。字表与排除
+  集口径见 ``trad_chars.py``。
 
 用法（输入输出与 screen_suspicious.py 同约定）::
 
@@ -33,6 +37,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from _say_parse import iter_say_entries  # noqa: E402
+from trad_chars import TRAD_ONLY  # noqa: E402  繁体专用字表（见 trad_chars.py 头注）
+
+# 免检白名单：刻意保留原文的专名/拟声（与 names/checks 侧共用 shared/allowlist.py）
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
+from allowlist import is_allowed, load_allowlist_set  # noqa: E402
 
 # 连续拉丁段（外文残留的聚合单位；对齐 LG 的字素聚合思路，标准库近似）
 LATIN_RUN_RE = re.compile(r"[A-Za-z]+")
@@ -40,8 +49,12 @@ LATIN_RUN_RE = re.compile(r"[A-Za-z]+")
 KANA_RE = re.compile(r"[\u3041-\u30FF]+")
 CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 # 半角标点残留：!? 必报；, 除数字千分位（1,000）外必报。句点/冒号合法场景
-# 太多（小数、文件名、时间），不查。
+# 太多（小数、文件名、时间），单句点/两连点不查。
+# 3+ 连续半角句点（省略号误写）：2026-11-28 Dissonance 抽样实证（全库 162 行/0.36%，
+# 抽样 1/200），CJK 行中合法场景几乎不存在（小数/版本号无 3 连点），纳入；
+# 修法：\.\.{3,} → ……
 HALF_PUNCT_RE = re.compile(r"[!?]")
+HALF_DOTS_RE = re.compile(r"\.{3,}")
 SIMILARITY_THRESHOLD = 0.8   # LG 同阈值：字符集 Jaccard
 SIM_MIN_LEN = 4              # 过短的相似行多为标点/拟声，豁免（对齐 screen_suspicious 思路）
 
@@ -60,8 +73,12 @@ def strip_markup(s):
     return re.sub(r"\[[^\]]*\]", "", s)
 
 
-def foreign_residue_fragments(text):
-    """需要报告的外文残留片段（连续拉丁段聚合，保序去重，已应用豁免）。"""
+def foreign_residue_fragments(text, allow=frozenset()):
+    """需要报告的外文残留片段（连续拉丁段聚合，保序去重，已应用豁免）。
+
+    ``allow``（``shared/allowlist.load_allowlist_set`` 的归一集合）里的词是
+    **刻意保留原文**的专名（Sumu、koikatsu 之类），不报。
+    """
     for ph in EXEMPT_PHRASES:
         text = re.sub(re.escape(ph), " ", text, flags=re.I)
     frags, seen = [], set()
@@ -72,6 +89,8 @@ def foreign_residue_fragments(text):
         if len(frag) == 1:                      # 单字母证据不足：A 班、X 光
             continue
         if re.fullmatch(r"[A-Z]{2,4}", frag):   # 2-4 字大写缩写：HP/RPG/OK
+            continue
+        if is_allowed(frag, allow):             # 白名单：刻意保留原文
             continue
         if frag not in seen:
             seen.add(frag)
@@ -104,6 +123,20 @@ def half_punct_hits(text):
     return hits
 
 
+def trad_only_hits(text):
+    """简体译文里混入的繁体专用字（保序去重）。
+
+    命中即证据不是判决——整句繁体/繁简夹杂都走同一条 hit，改法统一为
+    opencc 全句 t2s 转换（上游翻译模型输出繁体是整句行为，不是单字笔误）。
+    """
+    found, seen = [], set()
+    for ch in text:
+        if ch in TRAD_ONLY and ch not in seen:
+            seen.add(ch)
+            found.append(ch)
+    return found
+
+
 def _char_set(s):
     return set(strip_markup(s)) - set(" \t\r\n")
 
@@ -125,10 +158,11 @@ def is_similar(orig, trans):
     return len(a & b) / len(a | b) > SIMILARITY_THRESHOLD
 
 
-def entry_issues(e, lang="schinese"):
+def entry_issues(e, lang="schinese", allow=frozenset()):
     """返回 (hits, is_untranslated)。
 
     hits 为空表示无硬性质命中；is_untranslated 走 quality_untranslated 通道。
+    ``allow`` 是免检白名单（刻意保留原文的外文专名）。
     """
     t, o = e["trans"], e["orig"]
     if t.strip() == "":
@@ -137,11 +171,18 @@ def entry_issues(e, lang="schinese"):
     do_residue = lang.startswith(("zh", "sc", "tc", "ja", "ko"))  # CJK 目标才查拉丁残留
     do_kana = not lang.startswith("ja")                           # ja 目标假名合法（同 tl_check）
     do_punct = lang.startswith(("zh", "sc", "tc"))
+    # 简繁混排只对简体目标查（tchinese 里繁体是正常的）
+    do_simp = lang.startswith(("schinese", "sc", "zh-hans", "zh_cn", "zh-cn"))
 
     hits = []
     natural = strip_markup(t)
+    # U+FFFD 替换符：编码转换丢字的"废字符"，任何目标语言都是必报（2026-12-06
+    # AfterDark 实测：L "(我大概不该打□……)"，方块是 U+FFFD 而非字体缺字，
+    # 玩家截图反馈；游戏里渲染为 tofu 无法从字形区分，只能靠源文件扫描）。
+    if "\ufffd" in t:
+        hits.append("U+FFFD缺字")
     if do_residue:
-        residue = foreign_residue_fragments(natural)
+        residue = foreign_residue_fragments(natural, allow)
         if residue:
             hits.append("外文残留:" + "、".join(residue[:5]))
     if do_kana:
@@ -152,6 +193,12 @@ def entry_issues(e, lang="schinese"):
         punct = half_punct_hits(natural)
         if punct:
             hits.append("半角标点:" + "".join(sorted(punct)))
+        if CJK_RE.search(natural) and HALF_DOTS_RE.search(natural):
+            hits.append("半角句点省略号(3+)")
+    if do_simp:
+        mixed = trad_only_hits(natural)
+        if mixed:
+            hits.append("简繁混排:" + "".join(mixed[:10]))
     unt = do_residue and len(natural.strip()) >= SIM_MIN_LEN and is_similar(o, t)
     return hits, unt
 
@@ -168,10 +215,13 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     else:  # pragma: no cover
         sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
-    ap = argparse.ArgumentParser(description="硬性质校筛行（外文残留/假名/半角标点/相似度漏翻）")
+    ap = argparse.ArgumentParser(description="硬性质校筛行（外文残留/假名/半角标点/简繁混排/相似度漏翻）")
     ap.add_argument("source", help="tl 目录或 extract_say 输出的 JSON")
     ap.add_argument("-o", "--out", default="quality_candidates.json")
     ap.add_argument("--lang", default="schinese", help="目标语言（schinese/tchinese/japanese/english…）")
+    ap.add_argument("--glossary-allow", default=None, metavar="PATH",
+                    help="免检白名单（刻意保留原文的专名，不算外文残留）。"
+                         "默认从输入路径向上探测 .cache/glossary_allowlist.*")
     args = ap.parse_args()
 
     try:
@@ -179,9 +229,18 @@ def main():
     except (OSError, json.JSONDecodeError) as exc:
         ap.error(f"无法读取输入 {args.source}: {exc}")
 
+    # 白名单：显式路径优先；否则沿输入路径向上找项目根（tl/schinese → 项目根 3 层）
+    src = Path(args.source).resolve()
+    roots = [src] + [p for p in list(src.parents)[:3]]
+    if args.glossary_allow:
+        roots.append(args.glossary_allow)
+    allow, allow_path = load_allowlist_set(*roots)
+    if allow_path:
+        print(f"免检白名单: {allow_path}（{len(allow)} 条）")
+
     candidates, untranslated = [], []
     for e in entries:
-        hits, unt = entry_issues(e, args.lang)
+        hits, unt = entry_issues(e, args.lang, allow)
         if unt:
             e2 = dict(e)
             e2["hits"] = ["疑似漏翻:相似度>0.8（原文照抄加点料）"]
