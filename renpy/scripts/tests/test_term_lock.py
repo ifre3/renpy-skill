@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""check_term_lock.py 契约回归（8 用例）。
+"""check_term_lock.py 契约回归（9 用例）。
 
 只测确定性判据：LEAK（该汉化留英文）/ DRIFT（人名被译中文）/ 密文行跳过 /
-strings 段覆盖 / 无锁文件报错 / 干净项目通过。不启动游戏。
+strings 段覆盖 / 子目录下钻 / 无锁文件报错 / 干净项目通过。不启动游戏。
 """
 
 import json
@@ -60,6 +60,22 @@ class TermLockTest(unittest.TestCase):
     k "你是一名 Bright。"
 '''
         self.assertEqual(_run(_project(body)), 1)
+
+    def test_subdir_scanned(self):
+        body = '''translate schinese a1:
+
+    # k "You are a Bright."
+    k "你是一名 Bright。"
+'''
+        d = Path(tempfile.mkdtemp())
+        tl = d / "game" / "tl" / "schinese" / "Girls Scripts"
+        tl.mkdir(parents=True)
+        (tl / "sub.rpy").write_text(body, encoding="utf-8")
+        cache = d / ".cache"
+        cache.mkdir()
+        (cache / "term_lock.json").write_text(
+            json.dumps(LOCK, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(ct.main([str(d)]), 1)
 
     def test_drift_detected(self):
         body = '''translate schinese a1:

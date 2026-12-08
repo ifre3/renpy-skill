@@ -10,6 +10,7 @@
 | `lint <游戏目录> [--chain F] [--table] [--json]` | 已有补丁（链式 / 表驱动） | 链式：幽灵 flag / 编号错位 / 日期算术 / 重复块 / 钩子覆盖；表驱动：表项存在性 / 完成 flag 真实性 / 出口覆盖 / 编号回退 / 表外漏排 |
 | `add <游戏目录>` | 纯沙盒（无调度器、无既有链） | 生成 `game/zzz_linear_mode.rpy` 补丁 |
 | `modify <游戏目录>` | 自带事件表 | 校验完整性、导出 CSV、`--append-new` 追加遗漏 |
+| `lm_verify.py <游戏目录> [--patch FILE]` | 表式补丁（`zzz_linear_mode.rpy`） | 四项结构审计：A 表完整性 / B 顺序 hazard（提示，非失败）/ C 外部依赖（硬伤）/ D FF 守卫语义；退出码 0 = A/C/D 通过，1 = 有问题。独立脚本不入门面，直接 `python linear/lm_verify.py` 运行 |
 
 ```bash
 python renpy-tools-cli.py linear analyze MyGame-1.0-pc
@@ -18,7 +19,17 @@ python renpy-tools-cli.py linear lint MyGame-1.0-pc            # 自动识别链
 python renpy-tools-cli.py linear lint MyGame-1.0-pc --table    # 强制按 LIN_ORDER/LM_STORY 校验
 python renpy-tools-cli.py linear add MyGame-1.0-pc --min-says 4
 python renpy-tools-cli.py linear modify MyGame-1.0-pc --csv events.csv --append-new
+python linear/lm_verify.py MyGame-1.0-pc          # 表式补丁专项审计（独立脚本，不经门面）
 ```
+
+**表式补丁专项审计（`lm_verify.py`）**：LM_STORY 变更后必跑。「C 类必须为 0」是
+表式线性补丁的交付前提——场景读的 flag 若写入点全在被线性模式跳过的标签里且无
+default/define 初始化，线性模式下恒为初始值，分支失效乃至崩溃；B 类 hazard 只是
+人工判定提示（quest 文案变体/出口变体可接受，结论写进补丁 header）；D 类把补丁里的
+`_lm_cur`/`_lm_ff_allowed` 提到假 renpy 环境真实执行，抓「过滤式 `all(...)` 恒真」与
+回跳回归。方法出处见
+[references/sandbox_linear_design.md](../../references/sandbox_linear_design.md) 与补丁
+header 的顺序变体说明。
 
 **路线判断**：`analyze` 若报「导航层调度器」（`daypassage`/`weekdaylunch`/`go*` 带
 if→jump 链），说明作者已有事件真相源，应**接管导航层复用**（见

@@ -12,7 +12,8 @@
 3. **SKILL.md 不放代码块**——代码片段与论据下沉 references（唯一出处纪律）。
    历史上 gui.rpy 片段同时躺在 SKILL.md 与 typography.md 两处。
 4. **根目录卫生**——分发白名单（package.py INCLUDE_DIRS）之外的根目录必须
-   进 .gitignore（本机留档/过程区声明）。只强制「声明或移走」，不删任何文件。
+   进 .gitignore（本机留档/过程区声明）；根「文件」同理，要么 tracked 白名单
+   要么 .gitignore 文件模式。只强制「声明或移走」，不删任何文件。
 
 运行::
 
@@ -137,6 +138,44 @@ class TestRootHygiene(unittest.TestCase):
             f"根目录在白名单外且未进 .gitignore：{offenders}。"
             f"要么移进 tmp/ / cache/，要么加进 .gitignore 声明为本机留档/过程区"
             f"（维护约定 #6）。本测试不删文件，只强制声明。",
+        )
+
+    # 目录版只查 isdir 的盲区（2026-12-08 盘点）：两份评估报告 + 一份维护指导
+    # 以「未声明」状态在根目录躺了数周——分发端白名单保证不了工作端的声明纪律。
+    ROOT_FILE_WHITELIST = {
+        "README.md", "LICENSE", ".gitignore", "package.py",
+        "CHANGELOG.md",     # 本机维护台账（已在 .gitignore，双保险）
+        ".gitattributes",   # git 换行声明，tracked
+    }
+
+    def test_root_files_whitelisted_or_gitignored(self):
+        """根目录「文件」也必须声明：tracked 白名单或 .gitignore 文件模式。
+
+        与目录版同一条纪律的另一半：报告/导出物/一次性文档不能以「未声明」
+        状态躺在仓库根——进 .gitignore、进白名单，或移进 tmp/ / docs/ / cache/。
+        """
+        patterns = []
+        for line in _read(os.path.join(_REPO_ROOT, ".gitignore")).splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if not line.endswith("/"):    # 文件模式；目录模式归上一个用例管
+                patterns.append(line)
+        offenders = []
+        for name in sorted(os.listdir(_REPO_ROOT)):
+            if not os.path.isfile(os.path.join(_REPO_ROOT, name)):
+                continue
+            if name in self.ROOT_FILE_WHITELIST:
+                continue
+            if any(fnmatch.fnmatch(name, p) for p in patterns):
+                continue
+            offenders.append(name)
+        self.assertEqual(
+            offenders, [],
+            f"根目录文件既不在 tracked 白名单也不在 .gitignore：{offenders}。"
+            f"要么进 .gitignore 声明，要么移进 tmp/ / docs/（本机留档文档），"
+            f"要么加进 ROOT_FILE_WHITELIST（仅限 tracked 的仓库基础设施）"
+            f"（维护约定 #6）。",
         )
 
 

@@ -104,6 +104,7 @@ scripts/
 │   └── renpy_skip_files.json.example   ── 跳过文件名清单模板 (改名成 .json 生效)
 ├── linear/                            🎬 剧情线性模式
 │   ├── linear_mode.py                  ── analyze 分析 / add 生成补丁 / modify 校验事件表 / lint 体检（只证伪）/ trace 埋点实跑对照（实验性：add 拒绝自带线性机制的游戏）
+│   ├── lm_verify.py                    ── 表式补丁四项审计（独立脚本不入门面）：A 表完整性 / B 顺序 hazard（提示非失败）/ C 外部依赖（硬伤，必须 0）/ D FF 守卫语义；LM_STORY 变更后必跑，退出码 0/1
 │   └── README.md                       ── 用法与边界说明
 ├── setup/                                ⚙️ 项目适配与打包环境
 │   ├── README.md                       ── 本组用法
@@ -156,10 +157,10 @@ scripts/
     ├── test_tl_check_crash.py         ── tl_check 崩溃级规则：裸 % 未转义 + 伪插值[非ASCII] + BOM/行尾不被改写 + 术语一致性/语言分块判定/源文漂移 + MQM 质量记分（--score 维度/严重度/千字率/发布线）（63 用例）
     ├── test_tl_coverage.py            ── 源↔tl覆盖对照：镜像匹配/空格归一/tl自产文件/退出码语义（11 用例）
     ├── test_typography.py             ── 字号与排版合理性：字号下限/outline 阈值/硬编码 size/--no-tl/--severity（20 用例）
-    ├── test_term_lock.py              ── 术语锁：LEAK/DRIFT/密文行跳过/strings 覆盖/--strict（9 用例）
+    ├── test_term_lock.py              ── 术语锁：LEAK/DRIFT/密文行跳过/strings 覆盖/--strict（10 用例）
     ├── test_names_glossary.py         ── 人名取证：define+颜色标签写法识别 + 动态名与 tl 侧不误收 + 泛称/噪声预过滤词表（12 用例）
     ├── test_namebox_shared.py        ── 名字栏共享层：三类说话人识别 + 全串精确匹配 + 标签保留拼接（28 用例）
-    ├── test_conventions.py            ── 入口结构守卫（主表行数/description 长度）/ SKILL.md 无代码块 / 根目录卫生白名单（4 用例）
+    ├── test_conventions.py            ── 入口结构守卫（主表行数/description 长度）/ SKILL.md 无代码块 / 根目录卫生白名单（目录+文件）（5 用例）
     ├── test_all_json.py               ── all --json：纯 JSON / 五态定性 / 跳过与下一步 / 门面接线（13 用例）
     ├── test_state_ledger.py           ── 状态账本：原子写 / 幂等推进 / 坏文件不静默 / 结构体检（19 用例）
     └── test_count.py                  ── 用例总数自证：数自己，断言等于唯一出处文档写的数（2 用例）
@@ -219,7 +220,7 @@ v6 严格模式**不做滑动窗口猜测**（v5 误报率 ~70%）：变体只�
 
 按顺序自动串剧情，跳过沙盒地图导航。**两条路线必须先判**：`analyze` 报「导航层调度器」（`daypassage`/`weekdaylunch`/`go*` 带 `if -> jump` 链）→ 走「接管导航层」（`config.label_overrides` 把这批导航标签指到统一循环，事件顺序/门控直接复用作者 if 链，见 references/sandbox_linear_design.md 三·六）；**不要手抄上百块调用链**——FriendshipClub 0.18 的 152 块 AI 链即反面样本（5 处 flag↔label 编号错位、17 处星期算术漂移、1 个从未置 True 的幽灵 flag、1 组重复块）。`analyze` 还会点名「后置链式线性补丁」，此时先 `lint` 验收：幽灵门控 flag / 编号错位 / `totaldays` 与星期贴图不一致 / 重复块 / 目标标签不存在或 6 跳内不置位 / 入口无回链钩子 / 链外剧情未覆盖（退出码 1 = 查出问题）。
 
-补丁有两种写法，`lint` 自动识别：**链式**（`if flag == False` 块）跑上面那套检查；**表驱动**（`LIN_ORDER`/`LM_STORY` 顺序表 + 回调）改查表项是否存在/重复、完成 flag 映射是否真被置位、每个表项有没有出口钩子、主线编号是否回退、表外带钩子的 label 是否漏排（`--table` 可强制按表校验）。`analyze` 现在也会认出表驱动补丁（并说明它只是外挂补丁）、把已改名 `.bak` 的退役链单列，并在「调度器只覆盖少量事件」时提示改用「顺序表 + 调度器兜底」。
+补丁有两种写法，`lint` 自动识别：**链式**（`if flag == False` 块）跑上面那套检查；**表驱动**（`LIN_ORDER`/`LM_STORY` 顺序表 + 回调）改查表项是否存在/重复、完成 flag 映射是否真被置位、每个表项有没有出口钩子、主线编号是否回退、表外带钩子的 label 是否漏排（`--table` 可强制按表校验）。`analyze` 现在也会认出表驱动补丁（并说明它只是外挂补丁）、把已改名 `.bak` 的退役链单列，并在「调度器只覆盖少量事件」时提示改用「顺序表 + 调度器兜底」。表式补丁交付前另跑专项审计 `lm_verify.py`（表完整性 / 顺序 hazard / 外部依赖 / FF 守卫语义四项，C 类必须为 0，B 类是人工判定提示；用法见 [linear/README.md](linear/README.md)）。
 
 **`lint` 只证伪，不证实**：它查的是「表/链自身有没有矛盾」，不是「玩家真的按这个顺序看到」。结论行固定带边界提示——没查出问题只是必要条件。要证实顺序与门控，用 `trace`：
 
@@ -273,7 +274,7 @@ python fix_lang_button.py <game> --apply                  # 修语言按钮写�
 
 ```bash
 cd tests
-python -m unittest discover -v          # 全部（当前 911 用例，约 150s）
+python -m unittest discover -v          # 全部（当前 913 用例，约 3–4 分钟）
 python -m unittest test_renpy_tools -v  # 解析/回填安全/CLI 批次（196 用例）
 python -m unittest test_crash_risks -v  # 崩溃检测器误报边界（23）
 python -m unittest test_say_parse_contract -v  # say 解析契约（10）
@@ -289,7 +290,7 @@ python -m unittest test_tl_check_crash -v # tl 崩溃级规则 + 术语一致性
 python -m unittest test_polish_batches -v # 润色切批 + 剧本提示词/Tier/预算/上下文/增量/术语快照/tl 路径 + merge 结构守恒门 + 按批自适应力度 + 控制样本 + 风格卡注入（83 用例）
 python -m unittest test_review_fixes -v # 改动行语义抽检 + prompt 语义方向护栏/语义敏感行必读原文/子代理职责边界 + 语域跟随角色/口语≠梗护栏 + reason 分流/--audit（29 用例）
 python -m unittest test_repo_consistency -v # 文档 ↔ 代码自洽 + 全库数字声明（13 用例）
-python -m unittest test_conventions -v  # 入口结构守卫 / 无代码块 / 根目录卫生（4 用例）
+python -m unittest test_conventions -v  # 入口结构守卫 / 无代码块 / 根目录卫生：目录+文件（5 用例）
 python -m unittest test_count -v        # 用例总数自证（2 用例）
 ```
 

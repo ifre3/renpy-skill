@@ -152,7 +152,7 @@ def main(argv=None):
         print('格式：{"translate": {"Bright": "觉醒者"}, "keep": {"Kitsune": ["九尾"]}}')
         return 2
 
-    files = sorted(str(p) for p in tl_dir.glob("*.rpy"))
+    files = sorted(str(p) for p in tl_dir.rglob("*.rpy"))
     leaks, drifts = [], []
     skipped = 0
     src_hit_files = defaultdict(set)   # translate 原词 → 仍留英文的文件

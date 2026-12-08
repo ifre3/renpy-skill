@@ -73,8 +73,9 @@ def _load_cli():
 #
 # 不扫的文件及理由：
 # - `CHANGELOG.md`：按日期倒序的流水，历史条目本就该保持写它那天的口径
-# - `cache/`、`tmp/`、`.zcode/`：本机留档区与过程文件，不是仓库结构
-_NOT_SCANNED_DIRS = {"cache", "tmp", ".zcode", "__pycache__",
+# - `cache/`、`tmp/`、`docs/`、`.zcode/`：本机留档区与过程文件，不是仓库结构
+#   （docs/ = 评估/评审/筛查类一次性报告，2026-12-08 起归档于此、gitignore 声明）
+_NOT_SCANNED_DIRS = {"cache", "tmp", "docs", ".zcode", "__pycache__",
                      ".workbuddy"}  # agent 记忆/日志：历史数字不是当前承诺
 _NOT_SCANNED_FILES = {"CHANGELOG.md"}
 
