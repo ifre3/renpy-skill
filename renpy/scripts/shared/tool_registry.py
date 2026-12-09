@@ -73,6 +73,8 @@ TOOL_SCRIPTS = {
     "polish": os.path.join("polish", "plan_batches.py"),
     # 人工抽样评分：筛行回答不了「精度/漏检」，这个工具用分层抽样 + MQM 汇总补上
     "tlaudit": os.path.join("polish", "audit_sample.py"),
+    # 图片烧录文字汉化：scan/scaffold/apply/gui 四子命令，需显式调用、不进 all
+    "imagetext": os.path.join("translate", "image_text.py"),
 }
 
 #: 非检查器工具的描述（检查器的描述来自 CHECKER.summary，不在此重复）
@@ -96,6 +98,7 @@ TOOL_DESC = {
     "analyze": "项目结构分析（labels/screens/图片/悬空引用，只读）",
     "polish": "润色批次规划：场景感知切批 + 提示词 + 账本（写到 -o，不碰 tl）",
     "tlaudit": "译文人工抽样评分：分层抽样 + 评分单 + MQM 汇总（只读）",
+    "imagetext": "图片烧录文字汉化：scan 检测 / scaffold 骨架 / apply 出图（默认试运行，--apply 落盘）",
 }
 
 #: all 的执行顺序（分组只影响 `list` 的展示与 all 的先后，不影响正确性）

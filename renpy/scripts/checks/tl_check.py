@@ -34,6 +34,14 @@ tl_check.py — Ren'Py 翻译文件静态质检器 v3
   词条 `dst` 为「保留原文」这类指示词时，判据变成**译文应保留 src 原样**——
   这正是不一致译名（人名被译成中文）会被抓到的那条规则。
 
+硬保留行（不计入未翻译，2026-12-09 加）：
+  new==old 且整行是 hex / base64 / URL / 路径 / UUID 这类**不是语言**的内容时，
+  不报「未翻译」——照抄是正解，报出来只会怂恿人把 `0x4E2D` 译成中文。判据在
+  shared/allowlist.py::is_hard_preserve（纯内容判定，不需人裁决）；夹了汉字或
+  英文单词的行不豁免。刻意保留原文的**整句**（拉丁引文、氛围原文）走另一条：
+  把整句登进 .cache/glossary_allowlist.txt，同样不计未翻译。
+  --no-hard-preserve     关掉上面两类豁免，全按未翻译报（审计漏翻时用）
+
 可选检查（默认关闭，显式传参才跑）：
   --lang-ratio <阈值>   语言不匹配分块判定：按 20 行分块统计「看得出是目标
                         语言」的行占比，低于阈值 → [显示] 语言不匹配。
@@ -57,7 +65,7 @@ tl_check.py — Ren'Py 翻译文件静态质检器 v3
                      [--add-tflag] [--max-examples N]
                      [--glossary 术语表.xlsx] [--no-glossary]
                      [--glossary-allow 免检清单.json] [--lang-ratio 0.75]
-                     [--stale]
+                     [--stale] [--no-hard-preserve]
 
 退出码: 0=无崩溃/显示/术语问题(可有提示级), 1=有, 2=路径或输入错误
 """
@@ -101,6 +109,39 @@ try:
     import allowlist as _allowlist
 except ImportError:  # 独立拷贝运行时降级：本文件内置最小实现兜底
     _allowlist = None
+
+
+def is_hard_preserve(text):
+    """整行是否由非自然语言构成（hex/base64/URL/路径/UUID）。
+
+    独立拷贝运行时（`shared/` 不在 sys.path）一律返回 False——退回「报未翻译」
+    比静默放过安全，豁免是减免不是门槛。
+    """
+    return bool(_allowlist is not None and _allowlist.is_hard_preserve(text))
+
+
+def normalize_allow(allow):
+    """白名单归一（去多余空白 + 小写）——``is_allowed`` 的比对口径。
+
+    `tl_check.load_glossary_allowlist` 返回的是原词（术语表匹配要拿 src 原样
+    去比），所以这里单独归一一次，不能指望调用方已经归一。
+    """
+    if not allow or _allowlist is None:
+        return frozenset()
+    return frozenset(_allowlist.normalize(v) for v in allow if v)
+
+
+def keep_original_line(text, allow=None):
+    """整行本来就该照抄：硬保留内容，或白名单里登记的整句（拉丁引文/氛围原文）。
+
+    ``allow`` 须是 ``normalize_allow`` 的结果。只有**整句**登记才豁免——白名单
+    里的单词条目（`Sumu`）匹配不上整行，不会把「Sumu is here」这种真漏翻放过去。
+    """
+    if is_hard_preserve(text):
+        return True
+    if not allow or _allowlist is None:
+        return False
+    return _allowlist.normalize(text) in allow
 # 写回安全网：--fix 落盘前确保同目录 .bak（fail-closed），与其余写工具一致
 try:
     from backup import atomic_write_text as _atomic_write_text
@@ -1334,10 +1375,14 @@ def check_file(
     lang_rows=None,
     stale_rows=None,
     stats=None,
+    allow=frozenset(),
+    hard_keep=None,
+    keep_line=True,
 ):
     # label：报告里显示的文件标识；递归扫描后子目录可能与顶层同名，
     # 用相对 tl 的路径避免两行 ctx 指向不同文件却无法区分
     label = label or path.name
+    keep_allow = normalize_allow(allow)  # 每文件归一一次，逐行比对不再重算
     in_strings = False
     old, old_line, last_comment, last_comment_line = None, None, None, None
 
@@ -1399,8 +1444,15 @@ def check_file(
                         if stats is not None:
                             stats["chars"] = stats.get("chars", 0) + len(text)
                             stats["lines"] = stats.get("lines", 0) + 1
-                        if old == text and (
-                            latin_words(old) or (kana_check and has_kana(old))
+                        keep = keep_line and old == text and keep_original_line(
+                            old, keep_allow
+                        )
+                        if keep and hard_keep is not None:
+                            hard_keep.append((f"{label}:{lineno}", old[:60]))
+                        if (
+                            not keep
+                            and old == text
+                            and (latin_words(old) or (kana_check and has_kana(old)))
                         ):
                             untranslated.append((f"{label}:{lineno}", old[:60]))
                         else:
@@ -1424,8 +1476,15 @@ def check_file(
             if stats is not None:
                 stats["chars"] = stats.get("chars", 0) + len(new_text)
                 stats["lines"] = stats.get("lines", 0) + 1
-            if last_comment == new_text and (
-                latin_words(last_comment) or (kana_check and has_kana(last_comment))
+            keep = keep_line and last_comment == new_text and keep_original_line(
+                last_comment, keep_allow
+            )
+            if keep and hard_keep is not None:
+                hard_keep.append((f"{label}:{lineno}", new_text[:60]))
+            if (
+                not keep
+                and last_comment == new_text
+                and (latin_words(last_comment) or (kana_check and has_kana(last_comment)))
             ):
                 untranslated.append((f"{label}:{lineno}", new_text[:60]))
             else:
@@ -1641,6 +1700,12 @@ def main():
         "默认关闭，不参与 all",
     )
     ap.add_argument(
+        "--no-hard-preserve",
+        action="store_true",
+        help="关掉「硬保留行」豁免：new==old 的 hex/base64/URL/路径行、以及白名单里"
+        "登记的整句原文，全按未翻译报（审计漏翻时用）。默认开启豁免",
+    )
+    ap.add_argument(
         "--score",
         action="store_true",
         help="额外输出 MQM 式质量记分卡：把本次 issues 按维度（准确性/流畅/术语/"
@@ -1708,6 +1773,7 @@ def main():
 
     issues: list = []  # (ctx, 级别, 类型, 明细)
     untranslated: list = []  # (ctx, 文本)
+    hard_keep: list = []  # (ctx, 文本)：整行硬保留/白名单整句，不算未翻译
     lang_rows: list = [] if lang_family else None  # (ctx, 译文) 供语言分块判定
     stale_rows: list = [] if args.stale else None  # (ctx, 原句) 供源文漂移判定
     stats = {"chars": 0, "lines": 0} if args.score else None  # 供 --score 算千字率
@@ -1730,6 +1796,9 @@ def main():
             lang_rows=lang_rows,
             stale_rows=stale_rows,
             stats=stats,
+            allow=allow,
+            hard_keep=hard_keep,
+            keep_line=not args.no_hard_preserve,
         )
 
     if lang_rows is not None:
@@ -1768,6 +1837,16 @@ def main():
         )
     if stale_rows is not None:
         print("源文漂移判定: 开启（译文块原句在 game/ 源码中不存在即报）")
+
+    # 硬保留行：不静默吞掉，列出条数与前几条——否则「未翻译 0 处」看起来像
+    # 已经翻完，实际是这些行本来就不该翻
+    if hard_keep:
+        print(
+            f"\n硬保留行免检: {len(hard_keep)} 处（整行 hex/base64/URL/路径，或白名单"
+            "登记的整句原文；--no-hard-preserve 可关）"
+        )
+        for ctx, txt in hard_keep[: args.max_examples]:
+            print(f"  {ctx}: {txt}")
 
     if untranslated:
         print(f"\n== [提示] 未翻译 new==old ({len(untranslated)} 处) ==")

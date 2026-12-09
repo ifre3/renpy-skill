@@ -1,6 +1,6 @@
 ---
 name: renpy
-description: "Ren'Py 全栈技能：写游戏与引擎参考（画廊/数值/陷阱/字体排版）+ 工程工具链（lint/编译/打包/翻译/结构分析）+ 汉化全流程（翻译/润色/质检/术语表/名字栏）+ 玩家侧（解包/存档/解锁/攻略）+ 排错（崩溃/traceback/字体方块/字号不联动）。写游戏、做汉化、跑 lint、打包发行版、解包别人的游戏、排查报错时激活。"
+description: "Ren'Py 全栈技能：写游戏与引擎参考（画廊/数值/陷阱/字体排版）+ 工程工具链（lint/编译/打包/翻译/结构分析）+ 汉化全流程（翻译/润色/质检/术语表/名字栏/图片烧录文字）+ 玩家侧（解包/存档/解锁/攻略）+ 排错（崩溃/traceback/字体方块/字号不联动）。写游戏、做汉化、跑 lint、打包发行版、解包别人的游戏、排查报错时激活。"
 # 主线面向 ≥8.0。7.x 发行版也能用：旧引擎有专门路径（见「注意事项·旧引擎发行版」，
 # references/tools_boundaries.md 的引擎版本经验整节是 7.4.8 实测结论），但 lint
 # 结果不可信——新 SDK 会把 7.x 的非法 config 当合法掩盖崩溃。
@@ -27,7 +27,7 @@ metadata:
 | tl 翻译文件质检 / 译文插入变量导致崩溃 | `tlcheck`（`checks/tl_check.py`，三级报告 + `--fix`；`--stale` 查源文改动后的孤儿块；`--score` 出 MQM 质量记分卡；**分级细则唯一完整出处** = [references/tl_check.md](references/tl_check.md)） |
 | 打包 Windows / APK / Web | `scripts/sdk/cli.py` 的 Python 方法（`distribute` / `android_build` / `web_build`）——**不是** `renpy-tools-cli.py` 子命令 |
 | 分析项目结构 / 有多少 label | `renpy-tools-cli.py analyze <项目>`（通用结构报告：labels/screens/图片/悬空引用，只读） |
-| 给沙盒游戏加线性模式 / 自动串剧情 | 先 `linear analyze` 判路线：**有自带入口就直接用，不改**（不叠 `linear add`；原链有问题跑 `linear lint` 最小修复）；无机制才改造，纯沙盒才 `linear add`。范式见 [references/sandbox_linear_design.md](references/sandbox_linear_design.md) 三·六 |
+| 给沙盒游戏加线性模式 / 自动串剧情 | 先 `linear analyze` 判路线：**有自带入口就直接用，不改**（不叠 `linear add`；原链有问题跑 `linear lint` 最小修复）；无机制才改造，纯沙盒才 `linear add`。交付前用 `linear lint <项目> --table --txt 线性模式事件排列.txt` 导出人读清单（落游戏根，不写进 `game/`）。范式见 [references/sandbox_linear_design.md](references/sandbox_linear_design.md) 三·六 |
 | 添加中文翻译 / 导出翻译 | `scripts/sdk/cli.py` 的 Python 方法（`translate` / `extract_strings` / `merge_strings`）——**不是** `renpy-tools-cli.py` 子命令 |
 | 写剧情 / 加画廊 / 养成数值 / 设置项 | AI 直接写 .rpy；陷阱见 [references/snippets.md](references/snippets.md)，画廊/数值见 [references/gallery_and_stats.md](references/gallery_and_stats.md) |
 | 从零做一个游戏 | [references/game_creation_workflow.md](references/game_creation_workflow.md)（立项确认 → 骨架 → 剧本落盘 → 占位资产 → 逐章验证 → 打包；美术由用户出，skill 只管占位与接入） |
@@ -38,6 +38,7 @@ metadata:
 | 同一个人前后译名不一致（露西 / 鲁茜） | `unify_name_translations.py --step zh-discover`（确定候选 + 证据）→ AI 裁决 → `--step zh-apply`（默认要 `confirmed`）→ `autotranslate.py apply --overwrite`；两步细则见 [references/translation_workflow.md](references/translation_workflow.md) 第 2.6 节 |
 | 专名该翻没翻 / 人名被译中文 / 正文改了 UI 没改 | `termlock`（读 `.cache/term_lock.json`，报 LEAK/DRIFT/MIXED）；汉化粒度先问用户，见 [translation_workflow.md](references/translation_workflow.md) §2.5 |
 | 汉化这个游戏 | [references/translation_workflow.md](references/translation_workflow.md)（**术语表定稿前必须停下征求用户**；`make_glossary.py` 出草稿，AI 定稿后 `--finalize`）。收尾必跑 `tlcoverage`：`untranslated`/`all` 全绿 ≠ 全覆盖 |
+| 过场字幕/标题/按钮的字翻不了、脚本里搜不到 | `renpy-tools-cli.py imagetext scan <项目>` 解包检测带烧录文字的图 → AI 看联系表判定 → `scaffold` 出骨架 → `apply --apply` 写入 tl 目录。字烧录在图片像素里，`translate` 碰不到；GUI 只在人要兜底时用。判据/边界见 [references/image_text_translation.md](references/image_text_translation.md) |
 | 翻译腔重 / 润色 / 评估质量 / 无人值守润全篇 | 先**校对**（`direct_polish.py`，0 token）再**润色**（只做一轮 + 账本防重润 + 抽检，评分 `tlaudit`）；见 [references/translation_polish.md](references/translation_polish.md) |
 | 没有 tl 目录却是中文 / 弹窗推网站 / 想拆引流 | `renpy-tools-cli.py payloadscan <项目>`（只读）。**拆除前必读** [references/replace_text_hook.md](references/replace_text_hook.md) 第 4 节：**只删引流，必须保留** `config.replace_text` 及其依赖（删错 = 汉化全没） |
 | 中文显示不出来 / 切不到中文 | 按序：① `langbtn --apply` 修语言按钮写死 ② `lang` 设默认语言 ③ `fonts` 注入字体 ④ 仍无切换入口则 `setup_i18n` 生成。勿重复造轮子 |
@@ -64,6 +65,7 @@ metadata:
 | **工具回归测试** | 改完 `scripts/` 必跑：`cd scripts/tests && python -m unittest discover`（纯标准库；用例数唯一出处 = [scripts/README.md](scripts/README.md)「回归测试」节）。用例数/目录树/子命令数有测试在守 |
 | **跨会话长流程** | 汉化/润色/创作均按第 0 节账本契约续跑：读账本 → 零 token 复查 → 从 `next` 继续；用户门决定落 `decisions`，同一项目不重问 |
 | **写入类工具安全网** | 首次写入自动 `.bak`（fail-closed，备份失败即停止）+ 原子替换；多数默认试运行，`--apply` 才落盘 |
+| **过程文件落盘** | 按项目归集到 `<游戏根>/.cache/<yyyymmdd>_<任务>/`（账本/audit/trace 已在此，载荷走 `.renpy-skill-tmp/`）。**不进 `game/`**（lint 会扫、distribute 会打包、中文名报 note），不散在游戏根；交付物才留游戏根。skill 目录不回收项目过程文件 |
 | **无 `tl/` 的中文（第三方机翻）** | 显示中文但 `game/tl/` 不存在 → 走 `config.replace_text`；`langcheck` 会点名它并指向 [replace_text_hook.md](references/replace_text_hook.md)，`tl_check` 仍只认 tl 目录 |
 | **跨平台** | `scripts/` 下 9 个分组目录全 ASCII（macOS NFD 归一化会让中文路径 import 失效），darwin 可直接用 |
 | SDK 路径 | 自动检测（`sdk_common.py`）：`--sdk` → `$RENPY_SDK` → 向上查找 → `_KNOWN_SDK_PATHS`（本机路径只在此一处维护）。仅 `lint` 需要 SDK；其余免 SDK 可用 |
@@ -95,6 +97,7 @@ metadata:
 - [translation_polish.md](references/translation_polish.md) — 译文润色策略
 - [tl_check.md](references/tl_check.md) — tl 质检分级细则（唯一完整出处，工具对齐命名）
 - [namebox_translation.md](references/namebox_translation.md) — 名字栏：三类说话人 + **全串精确匹配**
+- [image_text_translation.md](references/image_text_translation.md) — 图片烧录文字：判定/检测判据/`image_text.py` 工作流/RuneTranslate 等工具边界
 
 **玩家侧 / 解锁**：
 

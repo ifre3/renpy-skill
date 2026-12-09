@@ -414,6 +414,25 @@ label lineareventlist:
         self.assertEqual(rc, 0, out)
         self.assertIn("链结构自洽", out)
 
+    def test_lint_txt_flag_warns_on_chain_patch(self):
+        """--txt 只对顺序表有意义：链式补丁没有固定表，提示后不写文件。"""
+        game = self._chain_game("""\
+label lineareventlist:
+    if mainevent1flag == False:
+        $ totaldays += 1
+        show tuesday onlayer date
+        jump me1
+    if mainevent2flag == False:
+        $ totaldays += 1
+        show wednesday onlayer date
+        jump me2
+""")
+        rc, out = _run(["lint", game, "--txt", "链排列.txt"])
+
+        self.assertEqual(rc, 0, out)
+        self.assertIn("--txt 只支持表驱动补丁", out)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "链排列.txt")))
+
     def test_lint_json_output(self):
         game = self._chain_game("""\
 label lineareventlist:
@@ -602,6 +621,120 @@ label lineareventlist:
 """ % (order, flags, ends))
         return self.root
 
+    def test_table_lint_flags_unregistered_fallthrough(self):
+        """落穿进带台词的未登记标签 = 这段内容会被当成"场景结束"跳过。"""
+        self._table_game()
+        _write(self.root, "game/script.rpy", """\
+default mainevent1flag = False
+default mainevent2flag = False
+
+label me1:
+    \"one\"
+    $ mainevent1flag = True
+
+label sub_branch:
+    \"这段会被静默跳过\"
+    jump dayending
+
+label me2:
+    \"two\"
+    $ mainevent2flag = True
+    jump dayending
+
+label dayending:
+    \"end\"
+""")
+        rc, out = _run(["lint", self.root, "--table"])
+
+        self.assertEqual(rc, 0, out)
+        self.assertIn("落穿进 sub_branch", out)
+        self.assertIn("LM_NOREDIRECT", out)
+
+    def test_table_lint_accepts_registered_fallthrough(self):
+        """登记进 LIN_NOREDIRECT 后不再报（set([...]) 也要能读）。"""
+        self._table_game()
+        _write(self.root, "game/script.rpy", """\
+default mainevent1flag = False
+
+label me1:
+    \"one\"
+    $ mainevent1flag = True
+
+label sub_branch:
+    \"这段是场景内续接\"
+    jump dayending
+
+label me2:
+    \"two\"
+    jump dayending
+
+label dayending:
+    \"end\"
+""")
+        _write(self.root, "game/zzz_linear_mode.rpy", """\
+init -2 python:
+    LIN_ORDER = ["me1", "me2"]
+    LIN_END = {"dayending"}
+    LM_NOREDIRECT = set(["sub_branch"])
+""")
+        rc, out = _run(["lint", self.root, "--table"])
+
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("落穿进 sub_branch", out)
+
+    def test_table_lint_flags_screen_jump_used_by_scene(self):
+        """场景里 call screen 弹出的屏若 Jump 到未登记标签，也要报。"""
+        self._table_game()
+        _write(self.root, "game/qte.rpy", """\
+screen retry_btn():
+    imagebutton:
+        action Jump("qte_retry")
+
+label qte_retry:
+    \"重试段落\"
+    jump dayending
+""")
+        _write(self.root, "game/script.rpy", """\
+label me1:
+    \"one\"
+    call screen retry_btn
+    jump dayending
+
+label me2:
+    \"two\"
+    jump dayending
+
+label dayending:
+    \"end\"
+""")
+        _write(self.root, "game/zzz_linear_mode.rpy", """\
+init -2 python:
+    LIN_ORDER = ["me1", "me2"]
+    LIN_END = {"dayending"}
+""")
+        rc, out = _run(["lint", self.root, "--table"])
+
+        self.assertEqual(rc, 0, out)
+        self.assertIn('screen retry_btn', out)
+        self.assertIn("qte_retry", out)
+
+    def test_table_lint_ignores_unused_sandbox_screens(self):
+        """没被剧情场景弹出的沙盒屏（地图热点之类）不该报。"""
+        self._table_game()
+        _write(self.root, "game/map.rpy", """\
+screen map_hotspot():
+    imagebutton:
+        action Jump("skatepark_noonhang")
+
+label skatepark_noonhang:
+    \"沙盒导航\"
+    jump dayending
+""")
+        rc, out = _run(["lint", self._table_game(), "--table"])
+
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("skatepark_noonhang", out)
+
     def test_table_lint_clean(self):
         rc, out = _run(["lint", self._table_game()])
 
@@ -632,6 +765,64 @@ label lineareventlist:
         self.assertEqual(rc, 0, out)
         self.assertEqual(data["mode"], "table")
         self.assertEqual(data["entries"], 2)
+
+    def test_table_lint_txt_written_to_project_root(self):
+        self._table_game()
+        game = os.path.join(self.root, "game")
+        rc, out = _run(["lint", game, "--table", "--txt", "排列.txt"])
+
+        self.assertEqual(rc, 0, out)
+        path = os.path.join(self.root, "排列.txt")  # 相对路径按项目根，不落 game/
+        self.assertTrue(os.path.exists(path), out)
+        self.assertIn("已导出事件排列", out)
+        with open(path, encoding="utf-8-sig") as fh:
+            body = fh.read()
+        self.assertIn("me1", body)
+        self.assertIn("me2", body)
+        self.assertIn("一、结论", body)
+        self.assertIn("one", body)  # 场景首句
+        self.assertIn("二、逐条排列", body)
+
+    def test_table_lint_txt_abspath_is_silent_in_json(self):
+        self._table_game()
+        game = os.path.join(self.root, "game")
+        target = os.path.join(self.root, "abs_order.txt")
+        rc, out = _run(["lint", game, "--table", "--txt", target, "--json"])
+
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(out.lstrip().startswith("{"), out)
+        self.assertNotIn("已导出事件排列", out)  # json 模式不能污染 stdout
+        self.assertTrue(os.path.exists(target))
+
+    def test_table_lint_txt_missing_label_marked(self):
+        self._table_game(order="'me1', 'ghost'")
+        game = os.path.join(self.root, "game")
+        target = os.path.join(self.root, "order_missing.txt")
+        rc, out = _run(["lint", game, "--table", "--txt", target])
+
+        self.assertEqual(rc, 1, out)
+        with open(target, encoding="utf-8-sig") as fh:
+            body = fh.read()
+        self.assertIn("ghost", body)
+        self.assertIn("游戏里没有这个标签", body)
+
+    def test_table_lint_txt_renders_gate(self):
+        game = self._table_game()
+        _write(self.root, "game/zzz_linear_mode.rpy", """\
+init -2 python:
+    LIN_ORDER = ["me1", "me2"]
+    LM_GATES = {"me2": (3, [("Amy", "affection", 12)])}
+    LIN_END = {"dayending"}
+""")
+        target = os.path.join(self.root, "gate_order.txt")
+        rc, out = _run(["lint", game, "--table", "--txt", target])
+
+        self.assertEqual(rc, 0, out)
+        with open(target, encoding="utf-8-sig") as fh:
+            body = fh.read()
+        self.assertIn("day>=3", body)
+        self.assertIn("Amy.affection>=12", body)
+        self.assertIn("三、门控补偿表", body)
 
     def test_parse_linear_table_accepts_tuples(self):
         text = ('init python:\n'
@@ -979,6 +1170,63 @@ init -2 python:
         self.assertEqual(rc, 1, out)
         self.assertIn("幽灵 flag", out)
         self.assertIn("ghostflag", out)
+
+
+class TestJumpScan(LinearModeTestBase):
+    """lm_jump_scan: 场景体内 jump 到未登记子标签 = 被线性回调劫持 (整段静默跳过)。
+
+    2026-12-09 AfterDark 走廊谜题实测驱动: 解谜菜单回跳 / QTE 失败重试都属这类,
+    lint 的第 8 项只查落穿与 screen Jump, 覆盖不到菜单里的 jump。
+    """
+
+    _JSCAN = os.path.join(_SCRIPTS, "linear", "lm_jump_scan.py")
+
+    def _jump_game(self, noredirect='"dead_end",'):
+        root = tempfile.mkdtemp(prefix="jumpscan_")
+        self.addCleanup(lambda: __import__("shutil").rmtree(root, True))
+        _write(root, "game/script.rpy", """\
+label scene_a:
+    "A."
+
+    jump sub_branch
+
+label sub_branch:
+    "B."
+    return
+
+label scene_b:
+    "C."
+    return
+""")
+        _write(root, "game/zzz_linear_mode.rpy", """\
+init -5 python:
+    LM_STORY = [
+        ("scene_a", "script.rpy:1"),
+        ("scene_b", "script.rpy:12"),
+    ]
+    LM_NOREDIRECT = set([
+        %s
+    ])
+""" % noredirect)
+        spec = importlib.util.spec_from_file_location("_jump_scan_under_test", self._JSCAN)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod, root
+
+    def test_unregistered_jump_reported(self):
+        mod, root = self._jump_game()
+        res = mod.scan(root)
+
+        targets = [r[1] for r in res["suspicious"]]
+        self.assertIn("sub_branch", targets)
+        self.assertEqual(res["missing_labels"], [])
+
+    def test_registered_jump_silent(self):
+        """把子标签登记进 LM_NOREDIRECT 后不再报 — 这是唯一的修法。"""
+        mod, root = self._jump_game(noredirect='"dead_end", "sub_branch",')
+        res = mod.scan(root)
+
+        self.assertEqual(res["suspicious"], [])
 
 
 if __name__ == "__main__":

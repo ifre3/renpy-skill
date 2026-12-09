@@ -36,7 +36,7 @@ python checks/tl_check.py MyGame-1.0-pc --stale                              # �
 
 ```
 scripts/
-├── renpy-tools-cli.py                  🏠 统一 CLI 入口 (39 个子命令，双击或命令行运行)
+├── renpy-tools-cli.py                  🏠 统一 CLI 入口 (40 个子命令，双击或命令行运行)
 ├── unrpyc.py                           🔓 rpyc 反编译兜底 (下载固定 commit 的 unrpyc 源码后 import 执行)
 ├── README.md                           📄 本说明
 ├── sdk/                                🛠️ SDK CLI 封装（需 Ren'Py SDK，另见 references/sdk_config.md）
@@ -64,7 +64,7 @@ scripts/
 │   ├── check_untranslated.py           ── 智能未翻译检测 (支持 --csv 导出)
 │   ├── check_charname_translation.py   ── 角色名字框完整性审计 (可 --stub 生成骨架)
 │   ├── check_term_lock.py              ── 术语锁一致性：专名漏汉化/人名被译中文/正文改了UI没改 (CLI `termlock`，入 all，只读)
-│   ├── tl_check.py                     ── tl 翻译文件质检 v3 (三级报告 + --fix；术语一致性自动启用，--lang-ratio 可选；CLI `tlcheck`，入 all)
+│   ├── tl_check.py                     ── tl 翻译文件质检 v3 (三级报告 + --fix；术语一致性自动启用，硬保留行免检，--lang-ratio/--stale 可选；CLI `tlcheck`，入 all)
 │   ├── tag_repair.py                   ── 标签/插值结构修复层 (供 tl_check --fix --settle 调用)
 │   ├── check_fonts.py                  ── 字体接入测试 (CLI `fontcheck`，入 all)
 │   ├── check_i18n.py                   ── 多语言链路测试 (CLI `langcheck`，入 all)
@@ -83,6 +83,7 @@ scripts/
 │   ├── patch_renpy_say_guide.md         ── 上述工具用法说明
 │   ├── fix_missing_tags.py             ── 修复翻译中丢失的文本标签
 │   ├── fix_translation_comments.py     ── 修复翻译注释行
+│   ├── image_text.py                   🖼️ 图片烧录文字汉化 (scan 解包检测 / scaffold 骨架 / apply 出图，默认试运行；GUI 可选)
 │   └── autotranslate_troubleshooting.md ── autotranslate 排错手册
 ├── polish/                                ✨ 译文润色原子化管线 (配合 references/translation_polish.md)
 │   ├── README.md                       ── 管线图、AI 润色循环与实测注意
@@ -105,6 +106,7 @@ scripts/
 ├── linear/                            🎬 剧情线性模式
 │   ├── linear_mode.py                  ── analyze 分析 / add 生成补丁 / modify 校验事件表 / lint 体检（只证伪）/ trace 埋点实跑对照（实验性：add 拒绝自带线性机制的游戏）
 │   ├── lm_verify.py                    ── 表式补丁四项审计（独立脚本不入门面）：A 表完整性 / B 顺序 hazard（提示非失败）/ C 外部依赖（硬伤，必须 0）/ D FF 守卫语义；LM_STORY 变更后必跑，退出码 0/1
+│   ├── lm_jump_scan.py                 ── 场景体内 jump 劫持扫描（独立脚本不入门面）：菜单选项 jump / QTE 重试 jump 的目标没登记进跳过集就会被回调甩到下一场；补 lint 第 8 项够不到的口子，退出码 0/1
 │   └── README.md                       ── 用法与边界说明
 ├── setup/                                ⚙️ 项目适配与打包环境
 │   ├── README.md                       ── 本组用法
@@ -121,7 +123,7 @@ scripts/
 │   └── setup_fonts.py                  ── 字体适配 (detect/config/fallback/list)
 ├── shared/                                💾 共享模块
 │   ├── backup.py                       ── 首次 .bak + 原子写入
-│   ├── allowlist.py                    ── 免检白名单单一出处（.cache/glossary_allowlist.* 探测/解析/命中，checks+names+polish 共用）
+│   ├── allowlist.py                    ── 免检白名单单一出处（词级：.cache/glossary_allowlist.* 探测/解析/命中；行级：is_hard_preserve 判 hex/URL/路径；checks+names+polish 共用）
 │   ├── generic_terms.py               ── 中文变体预过滤词表（英文泛称/汉语常用词/虚词边界，零分词依赖）
 │   ├── base_checker.py                 ── 检查器契约层（name/summary/takes/requires_tl/read_only + CheckContext）
 │   ├── lang_names.py                   ── 语言码→英文展示名映射 + DEFAULT_LANG 唯一出处（零依赖叶子模块）
@@ -136,9 +138,9 @@ scripts/
     ├── test_say_parse_contract.py     ── say 解析器契约回归（10 用例，原差分验证的可复现版+子目录递归）
     ├── test_crash_risks.py            ── 崩溃检测器误报边界回归（23 用例）
     ├── test_config_loaders.py         ── 外置 JSON 配置加载器（13 用例）
-    ├── test_cli_surface.py            ── CLI 门面 39 子命令 --help 契约（7 用例）
+    ├── test_cli_surface.py            ── CLI 门面 40 子命令 --help 契约（7 用例）
     ├── test_lang_names.py             ── 语言码映射收口 + autotranslate 语言参数覆盖（7 用例）
-    ├── test_linear_mode.py            ── 线性模式：分类/内置检测/补丁模板 JumpException/路由链/事件表追加 + 顺序表体检/analyze 表补丁识别 + 链密度判定与自带入口优先 + trace 埋点安装/日志对照/坏行容错 + 读档切段（start/load 标记、--all、读档后 abnormal 不误报）+ LM_GATES 门控表不误判幽灵 flag（49 用例）
+    ├── test_linear_mode.py            ── 线性模式：分类/内置检测/补丁模板 JumpException/路由链/事件表追加 + 顺序表体检/analyze 表补丁识别 + 链密度判定与自带入口优先 + trace 埋点安装/日志对照/坏行容错 + 读档切段（start/load 标记、--all、读档后 abnormal 不误报）+ LM_GATES 门控表不误判幽灵 flag + lint --txt 事件排列清单（相对路径落项目根/门控渲染/JSON 不污染 stdout/链式补丁拒导）+ 场景内分支漏登记检测（落穿/`call screen` 里的 Jump，含登记后不报与沙盒屏不报）+ 场景体内 jump 劫持扫描（未登记子标签要报 / 登记后不报）（60 用例）
     ├── test_fonts_i18n.py             ── check_fonts/check_i18n/rpa_index 契约 + 字形覆盖全扫/补字（35 用例）
     ├── test_urm_install.py            ── URM 安装门界/回滚/不越权（29 用例）
     ├── test_checks_zoo.py             ── checks/ 零覆盖检查器契约 + 重复函数形态 + 转义回归（39 用例）
@@ -148,13 +150,13 @@ scripts/
     ├── test_audit_sample.py           ── 人工抽样评分：分层抽样确定性/hard 优先/按文件限额/短句过滤 + 评分单契约 + MQM 应改率/缺陷率/Wilson 区间/缺判拒绝 + CLI 端到端（18 用例）
     ├── test_direct_polish.py          ── direct_polish 安全规则：半角标点/省略号/如果…的话 + 结构段保护（6 用例）
     ├── test_fmtlint.py              ── tl 格式层 lint：BOM/排版级/E009 误报边界 + 引号奇偶 E012 + 契约（22 用例）
-    ├── test_screen_quality.py         ── 硬性质校筛行契约 + 误报边界回归 + 白名单豁免（41 用例，含 2026-10-06 截图例句锚点、2026-12-06 简繁混排与 U+FFFD 缺字样本）
+    ├── test_screen_quality.py         ── 硬性质校筛行契约 + 误报边界回归 + 白名单豁免 + 硬保留行（hex/base64/URL）（45 用例，含 2026-10-06 截图例句锚点、2026-12-06 简繁混排与 U+FFFD 缺字样本）
     ├── test_screen_suspicious.py      ── 翻译腔/书面腔/AI 套话/原文侧信号规则评分 + CLI 契约（23 用例，含 2026-12-06 原文侧习语/句尾省略回归，AfterDark 三次玩家反馈样本锚定）
     ├── test_checker_contract.py       ── 检查器契约层 + 只读红线 + CLI/run 退出码一致（27 用例）
     ├── test_tool_registry.py          ── 门面注册表自洽 + -l 透传防复发 + requires_tl 实测校验（25 用例）
     ├── test_repo_consistency.py       ── 文档 ↔ 代码自洽：链接 / 目录 / 脚本清单 / 全库数字声明（13 用例）
     ├── test_tag_repair.py             ── tag_repair 结构修复层：修复正确性 + 健康句不许改动（20 用例）
-    ├── test_tl_check_crash.py         ── tl_check 崩溃级规则：裸 % 未转义 + 伪插值[非ASCII] + BOM/行尾不被改写 + 术语一致性/语言分块判定/源文漂移 + MQM 质量记分（--score 维度/严重度/千字率/发布线）（63 用例）
+    ├── test_tl_check_crash.py         ── tl_check 崩溃级规则：裸 % 未转义 + 伪插值[非ASCII] + BOM/行尾不被改写 + 术语一致性/语言分块判定/源文漂移 + MQM 质量记分（--score 维度/严重度/千字率/发布线）+ 硬保留行免检（hex/URL/整句白名单/--no-hard-preserve）（71 用例）
     ├── test_tl_coverage.py            ── 源↔tl覆盖对照：镜像匹配/空格归一/tl自产文件/退出码语义（11 用例）
     ├── test_typography.py             ── 字号与排版合理性：字号下限/outline 阈值/硬编码 size/--no-tl/--severity（20 用例）
     ├── test_term_lock.py              ── 术语锁：LEAK/DRIFT/密文行跳过/strings 覆盖/--strict（10 用例）
@@ -174,7 +176,7 @@ scripts/
 - **`check_label_issues.py` 边界**：两遍扫描（先收集全项目标签再判引用），跨文件跳转不误判；只认**语句位置**的 jump/call（屏蔽对白里的 "jump you"）。已知噪音（WARNING 可忽略）：MISSING_RETURN 会把"靠 jump 结束"的标签算上、ORPHAN_LABEL 是没人跳转的标签。默认跳过 `tl/`（`--include-tl` 可开）。
 - **名字框机制**：`who` 显示走 `substitute(translate=True)` → `translate_string`，所以名字框是否显示中文**取决于 tl 里有没有 `old "名字"` 完全匹配的条目**，与名字定义在哪无关。审计用 `check_charname_translation.py`（`--stub` 可导出待填骨架）——`check_auto_trans.py` 只覆盖 menu 等字符串，不覆盖仅出现在 `Character("Name")` 里的名字，这个缺口由它补。
 - `checks/lint_rpy.py`（格式错误码 E001–E012，不需 SDK）与 `checks/lint_report.py`（按文件汇总）是独立小工具、未入 CLI，与 `tl_check` 定位不同、互不取代。
-- **`tl_check` 的术语一致性已自动启用**（2026-11-08，规则取自 AiNiee 的 TranslationChecker）：项目根 / 游戏目录存在术语表（`术语表.xlsx` / `glossary.json` / `glossary.jsonl` / `glossary_full.jsonl` 等）时**自动加载校验，并随之进入 `all`**。理由是术语表定稿后不该再靠"人记得传 `--glossary`"——漏传时 `all` 照样报 OK，而译文里的人名早已漂成中文（实测 AfterDark 0.26：术语表写 `Autumn = 保留原文`，译文里 42 行译成「秋天」）。相关开关：`--no-glossary` 关闭自动校验（检测到术语表时提示「检测到术语表但未校验」）；`--glossary-allow <清单>` 免检拟声词/刻意保留项（`.json` 数组 / `.jsonl` / 一行一词的 `.txt`，也自动探测 `<项目根>/.cache/glossary_allowlist.json`）。词条 `dst` 写成「保留原文」这类指示词时，判据是**译文须保留 src 原样**——这是「术语表定稿却仍出现中文译名」唯一能被抓到的路径。`--lang-ratio <阈值>` 仍是可选维度（默认关闭、**不参与 `all`**）：按 20 行分块统计目标语言占比，低于阈值报语言不匹配（启发式，只对 schinese/tchinese/japanese/korean/english 生效）。详见 [../references/tl_check.md](../references/tl_check.md)。
+- **`tl_check` 的术语一致性已自动启用**（2026-11-08，规则取自 AiNiee 的 TranslationChecker）：项目根 / 游戏目录存在术语表（`术语表.xlsx` / `glossary.json` / `glossary.jsonl` / `glossary_full.jsonl` 等）时**自动加载校验，并随之进入 `all`**。理由是术语表定稿后不该再靠"人记得传 `--glossary`"——漏传时 `all` 照样报 OK，而译文里的人名早已漂成中文（实测 AfterDark 0.26：术语表写 `Autumn = 保留原文`，译文里 42 行译成「秋天」）。相关开关：`--no-glossary` 关闭自动校验（检测到术语表时提示「检测到术语表但未校验」）；`--glossary-allow <清单>` 免检拟声词/刻意保留项（`.json` 数组 / `.jsonl` / 一行一词的 `.txt`，也自动探测 `<项目根>/.cache/glossary_allowlist.json`）。词条 `dst` 写成「保留原文」这类指示词时，判据是**译文须保留 src 原样**——这是「术语表定稿却仍出现中文译名」唯一能被抓到的路径。`--lang-ratio <阈值>` 仍是可选维度（默认关闭、**不参与 `all`**）：按 20 行分块统计目标语言占比，低于阈值报语言不匹配（启发式，只对 schinese/tchinese/japanese/korean/english 生效）。**硬保留行**（2026-12-09 加，默认开）：`new==old` 且整行是 hex/base64/URL/路径/UUID 时不报未翻译（判据 `shared/allowlist.py::is_hard_preserve`，夹汉字或英文词的行不豁免），整句刻意保留（拉丁引文/氛围原文）则把整句登进 `.cache/glossary_allowlist.txt`；命中会单独回显「硬保留行免检 N 处」，`--no-hard-preserve` 关掉豁免做审计。`screen_quality` 用同一判据跳过外文残留，避免润色把彩蛋「修」成中文。详见 [../references/tl_check.md](../references/tl_check.md)。
 
 ### translate/ — 写入与修补（想"修掉问题"来这）
 
@@ -274,19 +276,19 @@ python fix_lang_button.py <game> --apply                  # 修语言按钮写�
 
 ```bash
 cd tests
-python -m unittest discover -v          # 全部（当前 913 用例，约 3–4 分钟）
+python -m unittest discover -v          # 全部（当前 936 用例，约 3–4 分钟）
 python -m unittest test_renpy_tools -v  # 解析/回填安全/CLI 批次（196 用例）
 python -m unittest test_crash_risks -v  # 崩溃检测器误报边界（23）
 python -m unittest test_say_parse_contract -v  # say 解析契约（10）
 python -m unittest test_config_loaders -v # 外置 JSON 配置加载器（13）
-python -m unittest test_cli_surface -v  # CLI 门面：39 子命令 --help 全通（7）
+python -m unittest test_cli_surface -v  # CLI 门面：40 子命令 --help 全通（7）
 python -m unittest test_fonts_i18n -v   # 字体/多语言链路测试 + rpa_index + 字形覆盖（35 用例）
 python -m unittest test_urm_install -v  # URM 门界/回滚/不越权（29 用例）
 python -m unittest test_checks_zoo -v   # checks/ 零覆盖检查器契约 + 转义回归（39 用例）
-python -m unittest test_screen_quality -v # 硬性质校筛行：残留/假名/标点/简繁混排/U+FFFD/相似度 + 白名单（41 用例）
+python -m unittest test_screen_quality -v # 硬性质校筛行：残留/假名/标点/简繁混排/U+FFFD/相似度 + 白名单 + 硬保留行（45 用例）
 python -m unittest test_screen_suspicious -v # 翻译腔/书面腔/AI 套话/原文侧信号评分 + CLI（23 用例）
 python -m unittest test_fmtlint -v # tl 格式层 lint：BOM/排版级/E009 误报边界 + 引号奇偶 E012 + 契约（22 用例）
-python -m unittest test_tl_check_crash -v # tl 崩溃级规则 + 术语一致性/语言分块判定/源文漂移 + MQM 质量记分（63 用例）
+python -m unittest test_tl_check_crash -v # tl 崩溃级规则 + 术语一致性/语言分块判定/源文漂移 + MQM 质量记分 + 硬保留行（71 用例）
 python -m unittest test_polish_batches -v # 润色切批 + 剧本提示词/Tier/预算/上下文/增量/术语快照/tl 路径 + merge 结构守恒门 + 按批自适应力度 + 控制样本 + 风格卡注入（83 用例）
 python -m unittest test_review_fixes -v # 改动行语义抽检 + prompt 语义方向护栏/语义敏感行必读原文/子代理职责边界 + 语域跟随角色/口语≠梗护栏 + reason 分流/--audit（29 用例）
 python -m unittest test_repo_consistency -v # 文档 ↔ 代码自洽 + 全库数字声明（13 用例）
@@ -298,7 +300,7 @@ python -m unittest test_count -v        # 用例总数自证（2 用例）
 
 ## 覆盖范围与盲区
 
-**有测试**：公共解析层（`shared/rpy_syntax.py`、`shared/backup.py`）、`tl_check`、`autotranslate` 回填安全、`check_untranslated`、`check_translation_integrity`、`unify_name_translations`、`fix_missing_tags`、`sync_namebox_translation`、`check_crash_risks`（误报边界双向断言）、CLI 参数透传与 `all` 批次/tl_dir 换算、门面 39 子命令 `--help` 契约、线性模式生成器（分类/内置检测/补丁模板/路由链）、`check_fonts` / `check_i18n` / `rpa_index`、外置 JSON 配置加载器、`urm_install` 的引擎与 .rpa 闸门 / 回滚幂等 / 不越权删除、`checks/` 中 `check_type_safety` / `check_duplicate_translations` / `check_func_text` / `check_ui_text` / `check_translation_misuse` / `check_auto_trans` / `check_button_missing_translation`。
+**有测试**：公共解析层（`shared/rpy_syntax.py`、`shared/backup.py`）、`tl_check`、`autotranslate` 回填安全、`check_untranslated`、`check_translation_integrity`、`unify_name_translations`、`fix_missing_tags`、`sync_namebox_translation`、`check_crash_risks`（误报边界双向断言）、CLI 参数透传与 `all` 批次/tl_dir 换算、门面 40 子命令 `--help` 契约、线性模式生成器（分类/内置检测/补丁模板/路由链）、`check_fonts` / `check_i18n` / `rpa_index`、外置 JSON 配置加载器、`urm_install` 的引擎与 .rpa 闸门 / 回滚幂等 / 不越权删除、`checks/` 中 `check_type_safety` / `check_duplicate_translations` / `check_func_text` / `check_ui_text` / `check_translation_misuse` / `check_auto_trans` / `check_button_missing_translation`。
 
 **零测试**（使用时留意）：`sdk/` 下 `analyze` / `check_assets` / `setup_i18n` / `setup_fonts`、`setup/` 下 6 个写入类工具、`checks/` 下 `check_label_issues`（635 行）与 `lint_check`。
 

@@ -331,5 +331,31 @@ class TestAllowlist(unittest.TestCase):
             self.assertIsNotNone(path)
 
 
+class TestHardPreserve(unittest.TestCase):
+    """整行 hex/URL/路径：照抄是正解，不是外文残留，也不该被「修」成中文。"""
+
+    def test_hex_line_has_no_residue(self):
+        hits, unt = sq.entry_issues(_entry("0x4E2D4F60", "0x4E2D4F60"), "schinese")
+        self.assertEqual(hits, [])
+        self.assertFalse(unt)
+
+    def test_base64_line_has_no_residue(self):
+        """base64 不豁免就会被报成外文残留，进而被润色「修」成中文。"""
+        hits, _ = sq.entry_issues(
+            _entry("aGVsbG8gd29ybGQ=", "aGVsbG8gd29ybGQ="), "schinese")
+        self.assertEqual(hits, [])
+
+    def test_url_line_has_no_residue(self):
+        hits, _ = sq.entry_issues(
+            _entry("https://example.com/egg", "https://example.com/egg"), "schinese")
+        self.assertEqual(hits, [])
+
+    def test_mixed_line_still_reported(self):
+        """夹汉字的行照旧报外文残留——那是真漏翻，不能跟着豁免。"""
+        hits, _ = sq.entry_issues(
+            _entry("密码是 deadbeef01", "密码是 deadbeef01"), "schinese")
+        self.assertTrue(any(h.startswith("外文残留") for h in hits), hits)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

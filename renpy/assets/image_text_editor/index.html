@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>图片烧录文字 · 半自动确认台</title>
+<style>
+  :root{--bg:#14161a;--panel:#1e2127;--line:#333844;--fg:#e8eaed;--sub:#9aa0aa;--acc:#5b9dff;--ok:#3ecf8e}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Microsoft YaHei",sans-serif}
+  header{position:sticky;top:0;z-index:10;background:#17191e;border-bottom:1px solid var(--line);padding:14px 20px}
+  h1{margin:0 0 4px;font-size:18px}
+  .tip{color:var(--sub);font-size:12px;max-width:900px}
+  .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px}
+  button{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:7px 13px;cursor:pointer;font-size:13px}
+  button:hover{border-color:var(--acc)}
+  .primary{background:var(--acc);border-color:var(--acc);color:#061224;font-weight:700}
+  .stat{color:var(--sub);font-size:12px} .stat b{color:var(--ok)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;padding:18px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .card.on{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok) inset}
+  .card.skip{opacity:.5}
+  .preview{position:relative;width:100%;aspect-ratio:16/9;background:#000;overflow:hidden}
+  .preview img{width:100%;height:100%;object-fit:contain;display:block}
+  .ov{position:absolute;inset:0;pointer-events:none}
+  .badge{position:absolute;top:6px;left:6px;background:#000a;font-size:10px;padding:2px 6px;border-radius:4px}
+  .body{padding:10px 12px}
+  .fname{font-size:11px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:7px}
+  .row{display:flex;gap:8px;align-items:center;margin-bottom:7px}
+  .row label{font-size:11px;color:var(--sub);width:52px;flex-shrink:0}
+  input[type=text]{flex:1;background:#11151a;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:5px 8px;font-size:13px;min-width:0}
+  input[type=number]{width:58px;background:#11151a;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:4px 6px;font-size:12px}
+  select{background:#11151a;border:1px solid var(--line);color:var(--fg);border-radius:6px;padding:4px 6px;font-size:12px}
+  .chk{display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer}
+  .chk input{width:16px;height:16px;accent-color:var(--ok)}
+  .hint{font-size:10px;color:#6b7280;margin-top:4px}
+  .empty{padding:40px;text-align:center;color:var(--sub)}
+</style>
+</head>
+<body>
+<header>
+  <h1>图片烧录文字 · 半自动确认台</h1>
+  <div class="tip">给 AI 判定拿不准、想人工逐张兜底时用。先选工作目录里的 <code>candidates.json</code> 与 <code>originals/</code>，逐张勾选/改译文/拖框定位，导出 translations.json 交回 <code>apply</code>。AI 走 CLI（scan→scaffold→apply）时不需要这页。</div>
+  <div class="bar">
+    <button onclick="document.getElementById('cj').click()">① 选 candidates.json</button>
+    <input type="file" id="cj" accept=".json" hidden onchange="loadCandidates(this)">
+    <button onclick="document.getElementById('od').click()">② 选 originals 目录</button>
+    <input type="file" id="od" webkitdirectory directory hidden onchange="loadOriginals(this)">
+    <button class="primary" onclick="loadScaffold()">③ 载入译文骨架(可选)</button>
+    <span class="stat" id="stat"></span>
+    <button class="primary" style="margin-left:auto" onclick="exportConfig()">导出 translations.json</button>
+  </div>
+</header>
+<div class="grid" id="grid"><div class="empty">先选 candidates.json 和 originals/ 目录</div></div>
+<script>
+let ITEMS=[], IMGS={};
+function loadCandidates(input){
+  const f=input.files[0]; if(!f)return;
+  const r=new FileReader(); r.onload=e=>{
+    ITEMS=JSON.parse(e.target.result).map(it=>({...it,text:'',use:false,
+      size:it.size||Math.max(48,Math.min(Math.round((it.box[3]-it.box[1])*0.45),900)),
+      bgtype:(it.bg<15?'black':'soft')}));
+    render();
+  }; r.readAsText(f);
+}
+function loadOriginals(input){
+  [...input.files].forEach(f=>{
+    const r=new FileReader(); r.onload=e=>IMGS[f.name]=e.target.result; r.readAsDataURL(f);
+  });
+  setTimeout(render,300);
+}
+function loadScaffold(){ // 允许直接载入已填好的 translations.json 覆盖 use/text
+  const i=document.createElement('input'); i.type='file'; i.accept='.json';
+  i.onchange=e=>{const f=e.target.files[0]; if(!f)return; const r=new FileReader();
+    r.onload=ev=>{const cfg=JSON.parse(ev.target.result); cfg.forEach(c=>{const it=ITEMS.find(x=>x.name===c.name);
+      if(it)Object.assign(it,c,{});}); render();}; r.readAsText(f);}; i.click();
+}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}
+function render(){
+  if(!ITEMS.length)return;
+  const g=document.getElementById('grid'); g.innerHTML='';
+  ITEMS.forEach((it,i)=>{
+    const [x0,y0,x1,y1]=it.box;
+    const l=x0/it.w*100,t=y0/it.h*100,w=(x1-x0)/it.w*100;
+    const card=document.createElement('div');
+    card.className='card'+(it.use?' on':' skip');
+    card.innerHTML=`<div class="preview" id="pv${i}">
+        ${IMGS[it.file]?`<img src="${IMGS[it.file]}" draggable="false">`:''}
+        <div class="ov"><div id="txt${i}" style="position:absolute;color:#fff;font-weight:700;text-align:center;
+          left:${l}%;top:${t}%;width:${Math.max(w,14)}%;font-size:${Math.max(9,it.size/4)}px;
+          text-shadow:0 1px 3px #000;white-space:pre-wrap">${esc(it.text)}</div></div>
+        <span class="badge">${esc(it.short)}</span></div>
+      <div class="body"><div class="fname" title="${esc(it.name)}">${esc(it.name)}</div>
+        <label class="chk"><input type="checkbox" ${it.use?'checked':''} onchange="toggle(${i},this.checked)"> 翻译这一帧</label>
+        <div class="row" style="margin-top:7px"><label>中文</label><input type="text" value="${esc(it.text)}" placeholder="输入译文" oninput="ITEMS[${i}].text=this.value;upd(${i})"></div>
+        <div class="row"><label>字号</label><input type="number" value="${it.size}" min="16" max="900" oninput="ITEMS[${i}].size=+this.value">
+          <label style="width:auto">背景</label><select onchange="ITEMS[${i}].bgtype=this.value">
+            <option value="black" ${it.bgtype=='black'?'selected':''}>纯黑</option>
+            <option value="soft" ${it.bgtype=='soft'?'selected':''}>暗背景</option>
+            <option value="none" ${it.bgtype=='none'?'selected':''}>仅叠字</option></select></div>
+        <div class="hint">拖动白字定位 · 原图 ${it.w}×${it.h}</div></div>`;
+    g.appendChild(card); makeDrag(i);
+  }); updStat();
+}
+function toggle(i,v){ITEMS[i].use=v;render()}
+function upd(i){const t=document.getElementById('txt'+i);if(t)t.textContent=ITEMS[i].text;updStat()}
+function updStat(){const n=ITEMS.filter(x=>x.use&&x.text.trim()).length;document.getElementById('stat').innerHTML=`已选 <b>${n}</b> / ${ITEMS.length} 帧`}
+function makeDrag(i){
+  const pv=document.getElementById('pv'+i),t=document.getElementById('txt'+i);
+  let drag=false,sx=0,sy=0,ox=0,oy=0; t.style.pointerEvents='auto';
+  t.onmousedown=e=>{drag=true;sx=e.clientX;sy=e.clientY;ox=parseFloat(t.style.left);oy=parseFloat(t.style.top);e.preventDefault()};
+  window.addEventListener('mousemove',e=>{if(!drag)return;const r=pv.getBoundingClientRect();
+    let nl=Math.max(0,Math.min(90,ox+(e.clientX-sx)/r.width*100));
+    let nt=Math.max(0,Math.min(90,oy+(e.clientY-sy)/r.height*100));
+    t.style.left=nl+'%';t.style.top=nt+'%';
+    const it=ITEMS[i];const bw=(it.box[2]-it.box[0])/it.w*100;
+    it.box=[Math.round(nl/100*it.w),Math.round(nt/100*it.h),Math.round((nl+bw)/100*it.w),Math.round((nt+(it.box[3]-it.box[1])/it.h*100)/100*it.h)];
+  });
+  window.addEventListener('mouseup',()=>drag=false);
+}
+function exportConfig(){
+  const out=ITEMS.filter(x=>x.use&&x.text.trim()).map(x=>({file:x.file,name:x.name,text:x.text,box:x.box,size:x.size,bgtype:x.bgtype,use:true}));
+  const b=new Blob([JSON.stringify(out,null,2)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='translations.json';a.click();
+  alert('已导出 '+out.length+' 帧，放回工作目录覆盖 translations.json 后运行 apply --apply');
+}
+</script>
+</body>
+</html>

@@ -741,6 +741,109 @@ class TestCheckFileStats(unittest.TestCase):
             self.assertEqual(unt, [])
 
 
+class TestHardPreserve(unittest.TestCase):
+    """整行硬保留：hex/URL/路径照抄是正解，不是「未翻译」（2026-12-09 加）。
+
+    来源：英→中项目里用 hex / 拉丁语做彩蛋，`new==old` 被报成未翻译，噪声之外
+    还会怂恿人去「翻译」`0x4E2D`——译了彩蛋就废了。判据在
+    shared/allowlist.py::is_hard_preserve（纯内容判定），整句刻意保留走白名单。
+    """
+
+    def _scan(self, body, allow=None, keep_line=True):
+        with tempfile.TemporaryDirectory() as d:
+            tl = Path(d) / "game" / "tl" / "schinese"
+            tl.mkdir(parents=True)
+            (tl / "script.rpy").write_text(body, encoding="utf-8")
+            issues, unt, hard = [], [], []
+            T.check_file(
+                tl / "script.rpy",
+                issues,
+                unt,
+                allow=allow or frozenset(),
+                hard_keep=hard,
+                keep_line=keep_line,
+            )
+            return issues, unt, hard
+
+    def test_hex_line_is_not_untranslated(self):
+        _i, unt, hard = self._scan(
+            'translate schinese s_1a2b3c4d:\n\n'
+            '    # e "deadbeef01"\n    e "deadbeef01"\n'
+        )
+        self.assertEqual(unt, [])
+        self.assertEqual(len(hard), 1)
+
+    def test_url_line_in_strings_block_is_not_untranslated(self):
+        _i, unt, hard = self._scan(
+            'translate schinese strings:\n\n'
+            '    old "https://example.com/egg?id=7"\n'
+            '    new "https://example.com/egg?id=7"\n'
+        )
+        self.assertEqual(unt, [])
+        self.assertEqual(len(hard), 1)
+
+    def test_bare_hex_without_digits_is_not_exempted(self):
+        """`deadbeef` 这类纯字母串可能是英文词，不能自动免检。"""
+        _i, unt, _h = self._scan(
+            'translate schinese s_1a2b3c4d:\n\n'
+            '    # e "deadbeef"\n    e "deadbeef"\n'
+        )
+        self.assertEqual(len(unt), 1)
+
+    def test_mixed_line_with_chinese_is_still_reported(self):
+        """夹了汉字的行必须人看，不能自动免检。
+
+        用 `deadbeef01`（连续拉丁 ≥3，本来就会被未翻译通道抓到）做对照：
+        夹中文后判据不成立，仍照旧报出。
+        """
+        _i, unt, hard = self._scan(
+            'translate schinese s_1a2b3c4d:\n\n'
+            '    # e "密码是 deadbeef01"\n    e "密码是 deadbeef01"\n'
+        )
+        self.assertEqual(len(unt), 1)
+        self.assertEqual(hard, [])
+
+    def test_short_hex_with_prefix_is_recognized(self):
+        """`0x` 前缀是强信号：短串也判硬保留（未翻译通道本来就不报它）。"""
+        _i, unt, hard = self._scan(
+            'translate schinese s_1a2b3c4d:\n\n'
+            '    # e "0x4E2D"\n    e "0x4E2D"\n'
+        )
+        self.assertEqual(unt, [])
+        self.assertEqual(len(hard), 1)
+
+    def test_latin_quote_needs_allowlist(self):
+        """氛围类拉丁引文默认仍报未翻译——要不要留是作品口径，得登记。"""
+        body = (
+            'translate schinese s_1a2b3c4d:\n\n'
+            '    # e "Et tu, Brute?"\n    e "Et tu, Brute?"\n'
+        )
+        _i, unt, _h = self._scan(body)
+        self.assertEqual(len(unt), 1)
+        _i, unt, hard = self._scan(body, allow={"et tu, brute?"})
+        self.assertEqual(unt, [])
+        self.assertEqual(len(hard), 1)
+
+    def test_allowlisted_word_does_not_excuse_whole_sentence(self):
+        """白名单是词级条目时不该放过整句漏翻（只有整句登记才豁免）。"""
+        _i, unt, _h = self._scan(
+            'translate schinese s_1a2b3c4d:\n\n'
+            '    # e "Sumu is here."\n    e "Sumu is here."\n',
+            allow={"sumu"},
+        )
+        self.assertEqual(len(unt), 1)
+
+    def test_keep_line_false_reports_again(self):
+        """--no-hard-preserve 的语义：审计漏翻时全部按未翻译报。"""
+        body = (
+            'translate schinese s_1a2b3c4d:\n\n'
+            '    # e "deadbeef01"\n    e "deadbeef01"\n'
+        )
+        _i, unt, hard = self._scan(body, keep_line=False)
+        self.assertEqual(len(unt), 1)
+        self.assertEqual(hard, [])
+
+
 def _main(argv):
     old = sys.argv
     sys.argv = ["tl_check.py"] + argv

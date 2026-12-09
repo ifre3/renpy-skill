@@ -7,20 +7,25 @@
 | 命令 | 适用游戏 | 作用 |
 |---|---|---|
 | `analyze <游戏目录>` | 任意 | 检测线性机制（自带入口优先）、**导航层调度器**、链式路由文件，统计场景候选 |
-| `lint <游戏目录> [--chain F] [--table] [--json]` | 已有补丁（链式 / 表驱动） | 链式：幽灵 flag / 编号错位 / 日期算术 / 重复块 / 钩子覆盖；表驱动：表项存在性 / 完成 flag 真实性 / 出口覆盖 / 编号回退 / 表外漏排 |
+| `lint <游戏目录> [--chain F] [--table] [--txt PATH] [--json]` | 已有补丁（链式 / 表驱动） | 链式：幽灵 flag / 编号错位 / 日期算术 / 重复块 / 钩子覆盖；表驱动：表项存在性 / 完成 flag 真实性 / 出口覆盖 / 编号回退 / 表外漏排 / **场景内分支漏登记**（落穿进来、或 `call screen` 弹出的屏里 `Jump()` 的目标没写进 `LM_NOREDIRECT`，内容会被静默跳过）；`--txt` 另导出人读的事件排列清单 |
 | `add <游戏目录>` | 纯沙盒（无调度器、无既有链） | 生成 `game/zzz_linear_mode.rpy` 补丁 |
 | `modify <游戏目录>` | 自带事件表 | 校验完整性、导出 CSV、`--append-new` 追加遗漏 |
 | `lm_verify.py <游戏目录> [--patch FILE]` | 表式补丁（`zzz_linear_mode.rpy`） | 四项结构审计：A 表完整性 / B 顺序 hazard（提示，非失败）/ C 外部依赖（硬伤）/ D FF 守卫语义；退出码 0 = A/C/D 通过，1 = 有问题。独立脚本不入门面，直接 `python linear/lm_verify.py` 运行 |
+| `lm_jump_scan.py <游戏目录> [--patch FILE] [--fan-in N] [--json]` | 表式补丁 | 扫**场景体内的 `jump`**：目标是表内场景、跳过集、纯导航（无台词）或高入度调度中心以外的，都判定为「这条分支会被回调当成场景结束而整段跳过」。补 `lint` 第 8 项够不到的菜单选项 `jump` 与普通 `jump`。退出码 0 = 无可疑，1 = 有可疑/动态出口 |
 
 ```bash
 python renpy-tools-cli.py linear analyze MyGame-1.0-pc
 python renpy-tools-cli.py linear lint MyGame-1.0-pc --chain game/linearstuff.rpy
 python renpy-tools-cli.py linear lint MyGame-1.0-pc            # 自动识别链式 / 顺序表
 python renpy-tools-cli.py linear lint MyGame-1.0-pc --table    # 强制按 LIN_ORDER/LM_STORY 校验
+python renpy-tools-cli.py linear lint MyGame-1.0-pc --table --txt 线性模式事件排列.txt   # 顺带导出人读清单（相对路径落游戏根，别写进 game/）
 python renpy-tools-cli.py linear add MyGame-1.0-pc --min-says 4
 python renpy-tools-cli.py linear modify MyGame-1.0-pc --csv events.csv --append-new
 python linear/lm_verify.py MyGame-1.0-pc          # 表式补丁专项审计（独立脚本，不经门面）
+python linear/lm_jump_scan.py MyGame-1.0-pc      # 场景体内 jump 会不会被劫持（解谜/QTE 分支漏登记）
 ```
+
+**事件排列清单（`--txt PATH`）**：只对表驱动补丁有效（链式补丁没有固定顺序表，会打一行 WARN 后跳过）。相对路径按**项目根**解析——清单是交付给人看的，放游戏根；写进 `game/` 会被 lint 扫、被 distribute 打包，非 ASCII 名还会报 note。清单四段：结论 / 逐条排列（序号、label、来源行、门控、场景首句、`if day ==` 与回跳提示）/ 门控补偿表 / 静态体检明细。生成靠解析、不靠手抄，所以改表后能直接 diff。
 
 **表式补丁专项审计（`lm_verify.py`）**：LM_STORY 变更后必跑。「C 类必须为 0」是
 表式线性补丁的交付前提——场景读的 flag 若写入点全在被线性模式跳过的标签里且无
@@ -30,6 +35,13 @@ default/define 初始化，线性模式下恒为初始值，分支失效乃至�
 回跳回归。方法出处见
 [references/sandbox_linear_design.md](../../references/sandbox_linear_design.md) 与补丁
 header 的顺序变体说明。
+
+**场景体内 jump 劫持扫描（`lm_jump_scan.py`）**：`lint` 第 8 项盯的是「落穿」和
+「screen 里 `Jump()`」，但解谜菜单的选项 `jump`、QTE 失败重试的普通 `jump` 走的是
+另一条路——它们同样会触发 label 回调，目标没登记就被当成「上一场演完了」直接甩到
+下一场。这条扫描按四个条件筛：目标在表内 / 在 `LM_NOREDIRECT|LIN_NOREDIRECT|LM_SKIP`
+里 / 目标无台词（纯导航）/ 领入度 ≥ `--fan-in`（默认 4，时间与日程调度中心）。四条都不
+满足才报。改表或加场景后与 `lm_verify.py` 一起跑。
 
 **路线判断**：`analyze` 若报「导航层调度器」（`daypassage`/`weekdaylunch`/`go*` 带
 if→jump 链），说明作者已有事件真相源，应**接管导航层复用**（见

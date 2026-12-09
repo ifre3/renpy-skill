@@ -37,8 +37,8 @@ _SKILL_MD = os.path.join(_SKILL_ROOT, "SKILL.md")
 # 入口结构约束（替代已废弃的字节预算 15_000）。字节数会随功能增长必然突破
 # 任何固定阈值，还逼人周期性砍正文；结构约束守住「入口=路由」的本质，
 # 与内容体积解耦。要涨上限先问：新增的是不是又一条意图路由？
-MAX_MAIN_TABLE_ROWS = 26   # 「你说 → 它做」主表数据行；当前 24，留 2 行余量
-MAX_DESCRIPTION_CHARS = 220  # frontmatter description；当前 172，留约 25% 余量
+MAX_MAIN_TABLE_ROWS = 26   # 「你说 → 它做」主表数据行；当前 25，留 1 行余量
+MAX_DESCRIPTION_CHARS = 220  # frontmatter description；当前 179，留约 18% 余量
 
 
 def _read(path):

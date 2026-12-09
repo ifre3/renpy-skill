@@ -1,7 +1,7 @@
 # tl_check — tl 翻译文件质检 v3 分级细则
 
 > 本文是 `scripts/checks/tl_check.py` 分级细则与崩溃边界的**唯一完整出处**；SKILL.md 与脚本表只留路由，不重复。
-> 用法：`python scripts/checks/tl_check.py <项目路径> --lang schinese [--fix] [--add-tflag] [--max-examples N] [--glossary 术语表.xlsx] [--lang-ratio 0.75] [--stale]`
+> 用法：`python scripts/checks/tl_check.py <项目路径> --lang schinese [--fix] [--add-tflag] [--max-examples N] [--glossary 术语表.xlsx] [--lang-ratio 0.75] [--stale] [--no-hard-preserve]`
 > CLI 子命令：`renpy-tools-cli.py tlcheck`（已入 `all`；两条可选维度不在 `all` 里）。
 
 ## 与 checks/ 里同类的分工（2026-10-12）
@@ -83,6 +83,32 @@ Ren'Py 的 translate 块以**原文摘要**命名（`translate schinese <label>_
 ### 提示级
 
 - new==old 的未翻译行、含拉丁字母或日文假名的整句未翻译；**不计入退出码**。
+- **硬保留行不算未翻译**（2026-12-09 加，默认开）：整行由 hex / base64 / URL /
+  路径 / UUID 构成时，照抄是正解，报出来只会怂恿人去「翻译」`0x4E2D`。判据是
+  `shared/allowlist.py::is_hard_preserve`（纯内容判定，见下方「硬保留行」节）。
+  夹了汉字或英文单词的行不豁免（`密码是 deadbeef01` 仍报）。
+
+## 硬保留行（默认开，`--no-hard-preserve` 可关）
+
+英→中项目的彩蛋两大类，豁免路径不同：
+
+| 类型 | 判据 | 豁免方式 |
+|---|---|---|
+| hex / base64 / URL / 路径 / UUID / 校验串 | 内容判定，不需人裁决 | 自动（`is_hard_preserve`） |
+| 拉丁引文、氛围原文（整句刻意保留） | 作品口径，需人裁决 | 把**整句**登进 `.cache/glossary_allowlist.txt`（一行一条） |
+
+- **为什么要管**：`new==old` ＋ 含拉丁字母 = 未翻译——这对 `0x4E2D`、`https://…`
+  是假阳性，而假阳性会引发两种真实损伤：一是把「未翻译 N 处」当成没翻完反复返工；
+  二是润色阶段把彩蛋「修」成中文，玩家拿去解码就对不上。`screen_quality` 用同一
+  判据跳过外文残留（否则那行会被当漏翻送进润色）。
+- **不静默**：命中时单独回显「硬保留行免检 N 处」并列出前几条（`--max-examples`），
+  避免「未翻译 0 处」被误读成已经全覆盖。
+- **词级白名单不放行整句**：`glossary_allowlist` 里的 `Sumu` 只对词生效，整句
+  `Sumu is here.` 仍按漏翻报——整句豁免必须整句登记。
+- **审计口径**：`--no-hard-preserve` 关掉两类豁免，全按未翻译报；查「有没有真漏翻
+  被硬保留挡住」时用它对照一次。
+- 分档规则（哪种彩蛋该译、哪种该留、括注只加在首次）的唯一出处是
+  [translation_workflow.md](translation_workflow.md) §3.4，本文只管检测口径。
 
 ## 行为细节
 

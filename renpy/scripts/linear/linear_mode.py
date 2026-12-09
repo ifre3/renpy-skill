@@ -24,7 +24,7 @@
         * --csv 导出线性顺序
         * --append-new 把未入表的事件追加到列表尾部（带 .bak 备份）
 
-  lint <游戏目录> [--chain FILE] [--table] [--json]
+  lint <游戏目录> [--chain FILE] [--table] [--txt PATH] [--json]
       对线性补丁做体检, 自动识别两种写法:
 
       (a) 链式补丁 (一长串 if flag == False -> jump 事件):
@@ -1369,6 +1369,196 @@ def parse_linear_table(text):
     return order, flags, ends
 
 
+_ORDER_SKIP_RE = re.compile(
+    r"^(scene|show|hide|play|stop|queue|with|jump|call|window|voice|image|"
+    r"transform|style|python|init|label|menu)\b")
+
+
+def _table_hints(text):
+    """顺序表里 ('label', '来源') 的第二个元素 → {label: 来源}。
+
+    parse_linear_table 只保留标签名（lint 只需要名字），事件排列清单要显示
+    "这个场景在哪个文件第几行"，所以这里单独再解析一遍字面量。
+    """
+    m = _TABLE_ORDER_RE.search(text)
+    if not m:
+        return {}
+    raw = _literal_at(text, m.end() - 1)
+    data = _parse_literal(raw) if raw else None
+    if not isinstance(data, (list, tuple)):
+        return {}
+    hints = {}
+    for item in data:
+        if (isinstance(item, (list, tuple)) and len(item) >= 2
+                and isinstance(item[0], str) and isinstance(item[1], str)):
+            hints.setdefault(item[0], item[1])
+    return hints
+
+
+def _clean_say(text, limit=40):
+    text = re.sub(r"\{[^{}]*\}|\[[^\]]*\]", "", text)
+    text = text.replace("\\", "").strip()
+    text = re.sub(r"\s+", " ", text)
+    return text[:limit] + ("..." if len(text) > limit else "")
+
+
+def _first_say(info):
+    """场景块首句（台词或旁白）；跳过指令行与 menu 选项。
+
+    menu 的选项也是 `"..."` 行，直接取第一个引号串会拿到选项文字（"Yes" /
+    "Progress the Story."），在清单里等于没写。按缩进跳过 menu 整段。
+    """
+    if info is None:
+        return ""
+    try:
+        with open(info.file, "r", encoding="utf-8-sig", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return ""
+    end = info.end or len(lines)
+    menu_indent = None
+    for raw in lines[info.line:end]:
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        if menu_indent is not None:
+            if indent > menu_indent:
+                continue
+            menu_indent = None
+        if s.startswith("menu"):
+            menu_indent = indent
+            continue
+        if s.startswith("$") or _ORDER_SKIP_RE.match(s):
+            continue
+        m = re.match(r'^(?:[A-Za-z_]\w*\s+)?"(.+)"\s*$', s)
+        if m:
+            return _clean_say(m.group(1))
+    return ""
+
+
+def _gate_text(spec):
+    """门控规格 (totaldays|None, [(角色, 属性, 整数)]) → 一行可读文本。"""
+    if not isinstance(spec, (list, tuple)) or len(spec) != 2:
+        return ""
+    day, affs = spec
+    parts = []
+    if isinstance(day, int):
+        parts.append("day>=%d" % day)
+    if isinstance(affs, (list, tuple)):
+        for a in affs:
+            if isinstance(a, (list, tuple)) and len(a) == 3 and isinstance(a[2], int):
+                parts.append("%s.%s>=%d" % (a[0], a[1], a[2]))
+    return " ".join(parts)
+
+
+def build_order_txt(game_dir, chain_path, order, flag_map, labels, spans, hints,
+                    errors, warns, infos):
+    """顺序表 → 人读的事件排列清单（lint --txt 用），返回行列表。
+
+    清单要补静态检查给不出的三件事：顺序像不像剧情走法、门控抬升后 day 落在
+    哪里、改表前后能 diff。所以每项都带来源行号与场景首句。
+    """
+    project = os.path.dirname(os.path.normpath(game_dir))
+    title = os.path.basename(project) or project
+    try:
+        rel_src = os.path.relpath(chain_path, project)
+    except ValueError:
+        rel_src = chain_path
+    gates = {k: v for k, v in flag_map.items() if isinstance(v, (tuple, list))}
+    flags = {k: v for k, v in flag_map.items() if isinstance(v, str)}
+    pos = {n: i for i, n in enumerate(order)}
+
+    lines = []
+    add = lines.append
+    add("线性模式事件排列 — %s" % title)
+    add("=" * 78)
+    add("")
+    add("生成时间: %s" % datetime.datetime.now().strftime("%Y-%m-%d %H:%M"))
+    add("数据来源: %s" % rel_src)
+    add("表项: %d | 门控: %d | 完成 flag: %d | 静态体检: ERROR %d / WARN %d / INFO %d"
+        % (len(order), len(gates), len(flags), len(errors), len(warns), len(infos)))
+    add("说明: 线性模式按本表顺序播放；场景内 menu 与分支照常由玩家选，只跳过导航/日常入口。")
+    add("")
+    add("一、结论")
+    add("-" * 78)
+    if errors:
+        add("结构体检未通过：%d 个 ERROR，先修再谈顺序（明细见第四节）。" % len(errors))
+    elif warns:
+        add("结构可用：%d 个 WARN 需人工确认（多为出口与顺序观感，见第四节）。" % len(warns))
+    else:
+        add("结构自洽，表内无矛盾（只是必要条件，真实顺序仍要 trace 实跑对照）。")
+    if gates:
+        add("门控 %d 条：补偿只升不降，抬到最后一级之后 totaldays 会停在同一档；"
+            "场景内凡有 `if day ==` 分支的地方都会固定走同一支，清单已逐条标注。" % len(gates))
+    add("")
+
+    groups = []
+    for i, name in enumerate(order, 1):
+        info = labels.get(name)
+        src = hints.get(name) or (info.hint if info else "?")
+        fname = src.rsplit(":", 1)[0] if ":" in src else src
+        fname = os.path.basename(fname) if fname not in ("", "?") else "?"
+        if not groups or groups[-1][0] != fname:
+            groups.append((fname, []))
+        groups[-1][1].append((i, name, src))
+
+    add("二、逐条排列")
+    add("-" * 78)
+    for fname, items in groups:
+        add("")
+        add("== %s  (#%d-#%d) ==" % (fname, items[0][0], items[-1][0]))
+        add("-" * 78)
+        for i, name, src in items:
+            gate = ""
+            spec = gates.get(name)
+            if spec is not None:
+                g = _gate_text(spec)
+                if g:
+                    gate = "  [门控 %s]" % g
+            mark = "" if name in labels else "  <== 游戏里没有这个标签"
+            add("%3d. %-26s %s%s%s" % (i, name, src, gate, mark))
+            body = spans.get(name, "")
+            if name in labels:
+                say = _first_say(labels.get(name))
+                if say:
+                    add("     | %s" % say)
+            if re.search(r"\bif\s+day\s*==", body):
+                add("     ! 场景内有 if day == 分支：门控抬升后 day 可能长期固定")
+            if re.search(r"\btotaldays\s*(>=|<=|==|>|<)", body):
+                add("     ! 场景内读 totaldays 做判断")
+            jumps = re.findall(r"^[ \t]*jump\s+([A-Za-z_]\w*)\s*$", body, re.M)
+            back = []
+            for j in jumps:
+                if j in pos and pos[j] < i and j not in back:
+                    back.append(j)
+            if back:
+                add("     ! 会跳回更早的表项: %s（可能形成循环）" % ", ".join(back))
+
+    add("")
+    add("=" * 78)
+    add("三、门控补偿表")
+    add("-" * 78)
+    if not gates:
+        add("  （本表没有 LM_GATES 这类门控规格）")
+    for i, name in enumerate(order, 1):
+        spec = gates.get(name)
+        if spec is None:
+            continue
+        add("  #%-4d %-26s %s" % (i, name, _gate_text(spec) or "?"))
+
+    add("")
+    add("=" * 78)
+    add("四、静态体检明细")
+    add("-" * 78)
+    if not (errors or warns or infos):
+        add("  无条目")
+    for tag, items in (("ERROR", errors), ("WARN", warns), ("INFO", infos)):
+        for item in items:
+            add("  [%s] %s" % (tag, item))
+    return lines
+
+
 def find_table_patches(game_dir):
     """找表驱动线性补丁（顺序表形式，而非 if/jump 链）。"""
     found = []
@@ -1494,8 +1684,134 @@ def _reachable_set_flags(labels, spans, start, depth=6):
     return out
 
 
+_SKIP_TABLE_RE = re.compile(
+    r"^[ \t]*(LM_NOREDIRECT|LIN_NOREDIRECT|LM_SKIP|LM_SIBLING|LIN_SIBLING)[ \t]*=[ \t]*(?:set\()?[\[\{]",
+    re.M)
+
+# screen 里的跳转不走脚本 jump：`Jump("retry")` 这种目标同样会进 label 回调
+_SCREEN_JUMP_RE = re.compile(r'Jump\(\s*"([A-Za-z_]\w*)"')
+
+
+def _skip_names(text):
+    """补丁里「场景内分支」跳过名单（LM_NOREDIRECT / LM_SIBLING 的键）。"""
+    names = set()
+    for m in _SKIP_TABLE_RE.finditer(text):
+        data = _parse_literal(_literal_at(text, m.end() - 1))
+        if isinstance(data, (list, tuple, set)):
+            names.update(str(x) for x in data)
+        elif isinstance(data, dict):
+            names.update(str(k) for k in data)
+    return names
+
+
+def _has_dialogue(text):
+    """标签体里是否有台词行（"..." / id "..." / id '...'）。
+
+    纯导航标签（day_cycle / weekday_* 之类）没有台词，落穿进去被重定向是线性模式
+    的既定行为，不该报；有台词的落穿才是「这段内容会被跳过」。
+    """
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if re.match(r"^([A-Za-z_]\w*\s+)?[\"']", s):
+            return True
+    return False
+
+
+def _fallthrough_targets(labels, order):
+    """表项最后一句不是 jump/return/call 时，它落穿进的标签。
+
+    落穿同样触发 label 回调（renpy/ast.py 的 Label.execute 无条件调），
+    目标没登记就会被当成"场景结束"往前跳。
+    """
+    by_file = {}
+    for name, info in labels.items():
+        by_file.setdefault(info.file, []).append((info.line, name))
+    for v in by_file.values():
+        v.sort()
+    out = []
+    for name in order:
+        info = labels.get(name)
+        if info is None:
+            continue
+        seq = by_file.get(info.file, [])
+        pos = next((i for i, (_, n) in enumerate(seq) if n == name), None)
+        if pos is None or pos + 1 >= len(seq):
+            continue
+        try:
+            lines = _read_text(info.file).splitlines()[info.line - 1:info.end]
+        except OSError:
+            continue
+        body = [x for x in lines if x.strip() and not x.strip().startswith("#")]
+        if not body:
+            continue
+        if re.match(r"(jump|return|call|renpy\.jump|renpy\.return)\b", body[-1].strip()):
+            continue
+        out.append((name, seq[pos + 1][1]))
+    return out
+
+
+def _screen_bodies(rpy_files):
+    """screen 名 -> (文件, 起始行, 屏体文本)。screen 是顶层块，按缩进切。"""
+    screens = {}
+    for path in rpy_files:
+        try:
+            lines = _read_text(path).splitlines()
+        except OSError:
+            continue
+        cur, start, buf = None, 0, []
+        for i, line in enumerate(lines, 1):
+            m = re.match(r"^screen\s+([A-Za-z_]\w*)", line)
+            if m:
+                if cur:
+                    screens.setdefault(cur, (path, start, "\n".join(buf)))
+                cur, start, buf = m.group(1), i, [line]
+                continue
+            if cur is not None:
+                if line.strip() and not line.startswith((" ", "\t")):
+                    screens.setdefault(cur, (path, start, "\n".join(buf)))
+                    cur, buf = None, []
+                else:
+                    buf.append(line)
+        if cur:
+            screens.setdefault(cur, (path, start, "\n".join(buf)))
+    return screens
+
+
+def _screen_jump_targets(rpy_files, spans, order):
+    """只查「剧情场景真会弹出」的 screen 里的 Jump()。
+
+    沙盒地图/教室/画廊那些 screen 也会 Jump 到导航标签，但线性模式下根本不显示，
+    全量报会得到几百条噪声 —— 所以先按 `call screen` / `show screen` 从表内场景
+    出发做一次闭包（含 use / 嵌套 call screen），只在这些屏里找。
+    """
+    screens = _screen_bodies(rpy_files)
+    seeds = set()
+    for name in order:
+        for s in re.findall(r"(?:call|show)\s+screen\s+([A-Za-z_]\w*)", spans.get(name, "")):
+            seeds.add(s)
+    reach, queue = set(), list(seeds)
+    while queue:
+        s = queue.pop()
+        if s in reach or s not in screens:
+            continue
+        reach.add(s)
+        body = screens[s][2]
+        for a, b in re.findall(r"(?:call|show)\s+screen\s+([A-Za-z_]\w*)|use\s+([A-Za-z_]\w*)", body):
+            t = a or b
+            if t and t not in reach:
+                queue.append(t)
+    out = []
+    for s in sorted(reach):
+        path, start, body = screens[s]
+        for j, line in enumerate(body.splitlines()):
+            for tgt in _SCREEN_JUMP_RE.findall(line):
+                out.append(("screen %s (%s:%d)" % (s, os.path.basename(path), start + j), tgt))
+    return out
+
+
 def lint_table(args, game_dir, labels, rpy_files, chain_path, chain_text, table):
-    """表驱动补丁体检：表项存在性 / 完成 flag / 出口覆盖 / 顺序 / 表外内容。"""
     order, flag_map, end_labels = table
     chain_labels = set(re.findall(r"^label\s+([A-Za-z_]\w*)", chain_text, re.M))
     spans = _label_spans(labels)
@@ -1622,8 +1938,51 @@ def lint_table(args, game_dir, labels, rpy_files, chain_path, chain_text, table)
                      "多为事件内部续接；若是独立事件就是漏排）: %s"
                      % (len(hooked_outside), ", ".join(sorted(hooked_outside)[:8])))
 
+    # 8) 场景内分支没登记：落穿进来的 label / screen 里 Jump() 的目标
+    #    这两类都不走脚本 `jump`，只看 jump 语句会漏；漏了就会被回调当成
+    #    "场景结束"，直接跳到下一场（AfterDark 巷战 QTE 就是这么整段消失的）。
+    skip_names = _skip_names(chain_text)
+    registered = set(order) | skip_names | set(end_labels) | chain_labels
+    bad = []
+    for name, target in _fallthrough_targets(labels, order):
+        if target in registered or target.startswith("_"):
+            continue
+        # 落进纯导航标签是线性模式的既定走法（World -> day_cycle 这类），
+        # 只有落进带台词的分支才算「内容被跳过」。
+        if not _has_dialogue(spans.get(target, "")):
+            continue
+        bad.append("%s 落穿进 %s" % (name, target))
+    for src, target in _screen_jump_targets(rpy_files, spans, order):
+        if target in registered or target.startswith("_") or target not in labels:
+            continue
+        bad.append("%s 里 Jump(\"%s\")" % (src, target))
+    if bad:
+        warns.append("%d 个场景内分支没登记（不在表、也不在跳过名单）：线性模式会把它们"
+                     "当成场景结束而跳到下一场，这些分支的对话/QTE 会被整段静默跳过 —— %s"
+                     "（确认是场景内续接就登记进 LM_NOREDIRECT）"
+                     % (len(bad), "; ".join(sorted(set(bad))[:5])))
+
     n_flags = len([v for v in flag_map.values() if isinstance(v, str)])
     n_gates = len(flag_map) - n_flags
+
+    # 事件排列清单（交付物）：相对路径按项目根解析 —— 它是给人读的，放游戏根；
+    # 写进 game/ 会被 lint 扫、被 distribute 打包（非 ASCII 文件名还会报 note）。
+    txt_path = getattr(args, "txt", None)
+    if txt_path:
+        try:
+            path = txt_path
+            if not os.path.isabs(path):
+                path = os.path.join(os.path.dirname(os.path.normpath(game_dir)), path)
+            txt_lines = build_order_txt(
+                game_dir, chain_path, order, flag_map, labels, spans,
+                _table_hints(chain_text), errors, warns, infos)
+            with open(path, "w", encoding="utf-8-sig", newline="") as fh:
+                fh.write("\n".join(txt_lines) + "\n")
+            if not getattr(args, "json", False):
+                print("\n已导出事件排列: %s" % path)
+        except OSError as exc:
+            print("\n[WARN] 事件排列写出失败: %s" % exc)
+
     if getattr(args, "json", False):
         print(json.dumps({
             "chain": chain_path, "mode": "table", "entries": len(order),
@@ -1999,6 +2358,9 @@ def cmd_lint(args):
             return 2
         return lint_table(args, game_dir, labels, rpy_files, chain_path, chain_text, table)
 
+    if getattr(args, "txt", None):
+        print("[WARN] --txt 只支持表驱动补丁（LIN_ORDER / LM_STORY）；链式补丁没有固定顺序表")
+
     blocks = []
     for m in _CHAIN_BLOCK_RE.finditer(chain_text):
         body = m.group(3)
@@ -2168,6 +2530,9 @@ def main(argv=None):
     p.add_argument("--chain", help="补丁文件路径（默认自动找 if 链或 LIN_ORDER/LM_STORY 顺序表）")
     p.add_argument("--table", action="store_true",
                    help="强制按顺序表体检（LIN_ORDER / LM_STORY）")
+    p.add_argument("--txt", metavar="PATH",
+                   help="同时导出事件排列清单 txt（表驱动专用；相对路径按项目根解析，"
+                        "建议写 线性模式事件排列.txt）")
     p.add_argument("--json", action="store_true", help="输出 JSON")
     p.set_defaults(func=cmd_lint)
 

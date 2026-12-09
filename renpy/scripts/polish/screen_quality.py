@@ -41,7 +41,7 @@ from trad_chars import TRAD_ONLY  # noqa: E402  繁体专用字表（见 trad_ch
 
 # 免检白名单：刻意保留原文的专名/拟声（与 names/checks 侧共用 shared/allowlist.py）
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
-from allowlist import is_allowed, load_allowlist_set  # noqa: E402
+from allowlist import is_allowed, is_hard_preserve, load_allowlist_set  # noqa: E402
 
 # 连续拉丁段（外文残留的聚合单位；对齐 LG 的字素聚合思路，标准库近似）
 LATIN_RUN_RE = re.compile(r"[A-Za-z]+")
@@ -167,6 +167,10 @@ def entry_issues(e, lang="schinese", allow=frozenset()):
     t, o = e["trans"], e["orig"]
     if t.strip() == "":
         return [], False        # 空译文归 untranslated 专项工具（check_untranslated / tl_check）
+    if is_hard_preserve(t):
+        # 整行 hex/base64/URL/路径：照抄是正解，不是外文残留、更不该被「修」
+        # 成中文——彩蛋与命令一旦被译，玩家拿去解码就对不上
+        return [], False
     lang = lang.lower()
     do_residue = lang.startswith(("zh", "sc", "tc", "ja", "ko"))  # CJK 目标才查拉丁残留
     do_kana = not lang.startswith("ja")                           # ja 目标假名合法（同 tl_check）

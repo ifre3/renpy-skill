@@ -9,6 +9,14 @@
 - polish/screen_quality.py 外文残留
 - polish/plan_batches.py   Tier 分类（刻意保留项被升级成 Tier B）
 
+两条路，别混用：
+
+- **词级**（本文件上半部）：`dst=保留原文` 的术语表词条、`.cache/glossary_allowlist.*`
+  清单。需要**人裁决**——哪些名字/拟声词不译是作品口径问题。
+- **行级**（``is_hard_preserve``）：hex / base64 / URL / 路径 / 命令 / 编号这类
+  **不是语言**的内容。不需要裁决——把它们译成中文就是错的，所以由内容直接判定。
+  玩家要自己解码的谜题彩蛋也走这条：正文零提示，连括注都不能加。
+
 文件约定（相对项目根，自动探测优先级 scene 前→后）::
 
     .cache/glossary_allowlist.json    数组 / {"src": [...]} / {"allow": [...]}
@@ -20,6 +28,7 @@
 """
 
 import json
+import re
 from pathlib import Path
 
 #: `dst` 写这些值时，词条语义是「译文应保留 src 原样」而不是「译成某个名字」。
@@ -150,3 +159,72 @@ def is_allowed(text, allow):
     if not allow or not text:
         return False
     return normalize(text) in allow
+
+
+# ---------------------------------------------------------------------------
+# 行级：硬保留（hex / base64 / URL / 路径 / 命令 / 编号）
+# ---------------------------------------------------------------------------
+#: 单个 token 命中即算「非自然语言」。刻意保守：宁可漏判（退回报未翻译），
+#: 也不要把英文短句误豁免成漏翻——误豁免是静默的，误报只有噪音。
+HARD_TOKEN_RES = (
+    re.compile(r"0[xX][0-9A-Fa-f]+$"),              # 0x4E2D 字面量
+    re.compile(r"(?=[0-9A-Fa-f]*\d)[0-9A-Fa-f]{8,}$"),  # 裸 hex 串；须含数字才能排除
+                                                        # decade/deadbeef 这类纯字母英文词
+    re.compile(r"[A-Za-z0-9+/]{12,}={1,2}$"),       # base64（带 = 填充；英文词不会以 = 结尾）
+    re.compile(                                      # base64（无填充：长度 16+ 且数字/大/小写俱全）
+        r"(?=[^\s]*\d)(?=[^\s]*[A-Z])(?=[^\s]*[a-z])[A-Za-z0-9+/]{16,}$"
+    ),
+    re.compile(r"(?:https?|ftp)://\S+$", re.I),     # 完整 URL
+    re.compile(r"(?:www\.)\S+$", re.I),             # 省协议的网址
+    re.compile(
+        r"\S+\.(?:rpy|rpym|rpyc|txt|json|jsonl|csv|ini|log|png|jpe?g|webp"
+        r"|ogg|opus|mp3|wav|webm|mp4|ttf|otf|zip|exe|dll|sav)$",
+        re.I,
+    ),                                              # 带已知扩展名的文件名
+    re.compile(
+        r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}"
+        r"-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    ),                                              # UUID
+    re.compile(r"(?:[A-Za-z]:[\\/]|/|\.{1,2}[\\/])\S*$"),  # 绝对/相对路径
+    re.compile(r"\S+(?:[\\/]\S+){2,}$"),            # 3 段以上路径（and/or 只有 1 段，不中）
+)
+
+#: 整行判定的 token 边界上可以剥掉的标点（剥完为空 token 直接跳过）
+_TOKEN_EDGE = "，。、；：！？…—,.;:!?\"'“”‘’()（）[]【】<>《》-–_/\\|"
+
+
+def strip_markup(text):
+    """剥掉 Ren'Py 文本标签 `{…}`、插值 `[x]`、转义 `[[`，只留自然文本。"""
+    s = re.sub(r"\{[^{}]*\}", "", text or "")
+    s = re.sub(r"\[\[[^\]]*\]\]", "", s)
+    return re.sub(r"\[[^\]]*\]", "", s)
+
+
+def is_hard_preserve(text):
+    """整行是否由非自然语言构成（hex / URL / 路径 / 命令 / 编号）。
+
+    判据是**整行**：剥掉标签与插值后，每个 token 要么是纯数字符号，要么命中
+    ``HARD_TOKEN_RES``，且至少命中一个。夹了自然语言词（中文或英文单词）就
+    返回 False——那种行要人看，不能自动免检。
+
+    用途：译文与原文完全相同、又含拉丁字母时，`tl_check` 会报「未翻译」。
+    `0x4E2D`、`https://…`、`game/tl/schinese` 这类内容照抄是**正解**，报出来
+    是噪音，还会怂恿人去「翻译」它。
+    """
+    core = strip_markup(text).strip()
+    if not core:
+        return False
+    hit = False
+    for tok in core.split():
+        tok = tok.strip(_TOKEN_EDGE)
+        if not tok:
+            continue
+        if re.fullmatch(r"[\d\W]+", tok):   # 纯数字/纯符号不构成语言证据
+            continue
+        if not tok.isascii():               # 含汉字/假名/全角标点 = 自然语言，不自动免检
+            return False
+        if any(rx.fullmatch(tok) for rx in HARD_TOKEN_RES):
+            hit = True
+            continue
+        return False
+    return hit
