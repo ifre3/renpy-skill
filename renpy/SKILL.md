@@ -1,6 +1,6 @@
 ---
 name: renpy
-description: "Ren'Py 全栈技能：写游戏与引擎参考（画廊/数值/陷阱/字体排版）+ 工程工具链（lint/编译/打包/翻译/结构分析）+ 汉化全流程（翻译/润色/质检/术语表/名字栏/图片烧录文字）+ 玩家侧（解包/存档/解锁/攻略）+ 排错（崩溃/traceback/字体方块/字号不联动）。写游戏、做汉化、跑 lint、打包发行版、解包别人的游戏、排查报错时激活。"
+description: "Ren'Py 全栈技能：写游戏与引擎参考（画廊/数值/陷阱/字体排版）+ 工程工具链（lint/编译/打包/翻译/结构分析）+ 汉化全流程（翻译/润色/质检/术语表/名字栏）+ 图片文字只读盘点（改图需授权）+ 玩家侧（解包/存档/解锁/攻略）+ 排错（崩溃/traceback/字体方块/字号不联动）。写游戏、做汉化、跑 lint、打包发行版、解包别人的游戏、排查报错时激活。 Ren'Py localization / i18n."
 # 主线面向 ≥8.0。7.x 发行版也能用：旧引擎有专门路径（见「注意事项·旧引擎发行版」，
 # references/tools_boundaries.md 的引擎版本经验整节是 7.4.8 实测结论），但 lint
 # 结果不可信——新 SDK 会把 7.x 的非法 config 当合法掩盖崩溃。
@@ -38,7 +38,7 @@ metadata:
 | 同一个人前后译名不一致（露西 / 鲁茜） | `unify_name_translations.py --step zh-discover`（确定候选 + 证据）→ AI 裁决 → `--step zh-apply`（默认要 `confirmed`）→ `autotranslate.py apply --overwrite`；两步细则见 [references/translation_workflow.md](references/translation_workflow.md) 第 2.6 节 |
 | 专名该翻没翻 / 人名被译中文 / 正文改了 UI 没改 | `termlock`（读 `.cache/term_lock.json`，报 LEAK/DRIFT/MIXED）；汉化粒度先问用户，见 [translation_workflow.md](references/translation_workflow.md) §2.5 |
 | 汉化这个游戏 | [references/translation_workflow.md](references/translation_workflow.md)（**术语表定稿前必须停下征求用户**；`make_glossary.py` 出草稿，AI 定稿后 `--finalize`）。收尾必跑 `tlcoverage`：`untranslated`/`all` 全绿 ≠ 全覆盖；项目根有 `dialogue.tab`（官方 `dialogue <lang>` 导出）时 `untranslated` 会报「清单有、tl 无块」的缺口 |
-| 过场字幕/标题/按钮的字翻不了、脚本里搜不到 | `renpy-tools-cli.py imagetext scan <项目>` 解包检测带烧录文字的图 → AI 看联系表判定 → `scaffold` 出骨架 → `apply --apply` 写入 tl 目录。字烧录在图片像素里，`translate` 碰不到；GUI 只在人要兜底时用。判据/边界见 [references/image_text_translation.md](references/image_text_translation.md) |
+| 过场字幕/标题/按钮的字翻不了、脚本里搜不到 | 先**只读盘点**：`renpy-tools-cli.py imagetext scan <项目>` → AI 看联系表列出候选与体量；**图片替换是资产级改动，默认不做**，用户明确同意后才 `scaffold` / `apply --apply`。授权门与判据见 [references/image_text_translation.md](references/image_text_translation.md) |
 | 翻译腔重 / 润色 / 评估质量 / 无人值守润全篇 | 先**校对**（`direct_polish.py`，0 token）再**润色**（只做一轮 + 账本防重润 + 抽检，评分 `tlaudit`）。长跑**每 2 批重读一次本批提示词**（§10 复位节拍，防同会话漂移）；见 [references/translation_polish.md](references/translation_polish.md) |
 | 没有 tl 目录却是中文 / 弹窗推网站 / 想拆引流 | `renpy-tools-cli.py payloadscan <项目>`（只读）。**拆除前必读** [references/replace_text_hook.md](references/replace_text_hook.md) 第 4 节：**只删引流，必须保留** `config.replace_text` 及其依赖（删错 = 汉化全没） |
 | 中文显示不出来 / 切不到中文 | 按序：① `langbtn --apply` 修语言按钮写死 ② `lang` 设默认语言 ③ `fonts` 注入字体 ④ 仍无切换入口则 `setup_i18n` 生成。勿重复造轮子 |
@@ -76,6 +76,21 @@ metadata:
 | **反编译 `.rpyc`** | 首选仓库外的 `renpy-script-decompile` 技能（纯 Python、不下载任何东西）；内置 `scripts/unrpyc.py` **只是兜底**，它会下载并执行第三方代码，别默认走它。8.6 产出的 rpyc 未实测（实验性）。工具选型与版本坑见 [references/player_tools.md](references/player_tools.md) |
 | 导出 JSON | 已删 `export.py`——官方 `translate` 命令够用 |
 
+## 交付前验收表（唯一「什么叫做完」出口）
+
+各流程的验收细节散在 references 里，但**收工判定只认这张表**：命令跑完不算完，信号过线才算。人眼项自动化替代不了，漏做等于假交付。
+
+| 任务 | 必跑 | 过线信号 | 只能人看 |
+|------|------|----------|----------|
+| 汉化 | `all <项目> -l <lang>` → `tlcoverage` → `termlock` | rc=0；coverage 无缺口；termlock 无 LEAK/DRIFT/MIXED | 开场、设置、错误提示、存档确认的观感 |
+| 润色 | 筛行器全库重跑 + `tl_check` / `fmtlint` | 残留可解释；无较基线新增；抽检不 revert | 双关与笑点是否还成立 |
+| 线性模式 | `linear lint <项目> --table` | 表项齐全、无重复、完成 flag 真被置位 | 剧情连续性、单人·后宫选项位 |
+| 写游戏 / 打包 | `cli.lint`（≥8.0）或游戏自带解释器（7.x），再 `distribute` | lint 无 error；产物存在且能启动 | 美术接位、占位资产是否该换 |
+| 解包 / 改档 / 解锁 | 只读盘点（`analyze` / `imagetext scan`） | 原文件 hash 未变；改动清单与授权范围一致 | 授权范围是否只这一批 |
+| 图片字替换 | 〇 授权门 → `apply --apply` | `approval.md` 有记录；`.bak` 已生成 | 擦字残留、排版是否错位 |
+
+> 口径冲突以本表「过线信号」为准；`all` 退出码 1 是「查出问题」不是崩溃（崩溃看 traceback）。新增流程时同步补一行，否则它没有收工定义。
+
 ## 参考知识（按场景索引）
 
 > 分区轴与命名契约的唯一出处：[references/README.md](references/README.md)。新增参考必须挂进下面分区，否则一致性测试会拦。
@@ -99,7 +114,7 @@ metadata:
 - [translation_polish.md](references/translation_polish.md) — 译文润色策略
 - [tl_check.md](references/tl_check.md) — tl 质检分级细则（唯一完整出处，工具对齐命名）
 - [namebox_translation.md](references/namebox_translation.md) — 名字栏：三类说话人 + **全串精确匹配**
-- [image_text_translation.md](references/image_text_translation.md) — 图片烧录文字：判定/检测判据/`image_text.py` 工作流/RuneTranslate 等工具边界
+- [image_text_translation.md](references/image_text_translation.md) — 图片烧录文字：授权门（默认不做）/判定/检测判据/`image_text.py` 工作流/RuneTranslate 等工具边界
 
 **玩家侧 / 解锁**：
 
