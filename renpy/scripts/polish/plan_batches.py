@@ -559,6 +559,14 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
         lines.append("⚠️ 本批是某场景被切开的一部分：与相邻批属同一场景，"
                      "术语与角色语气必须保持一致。")
     lines.append("")
+    lines.append("## 重读节拍（每 2 批，防长会话漂移）")
+    lines.append("本文件是本批唯一的判断依据。同一会话连跑时，**每审完 2 批就回到本文件"
+                 "重读三处：「你的角色」+「标准」两段、"
+                 "下方「语义方向 / 口语化 / 语域 / 梗」那组红线、「禁止改动」段**"
+                 "（重读，不是扫一眼标题）再开下一批。")
+    lines.append("长会话会往三个方向漂：读着别扭才改 → 逐行找茬；口语基调 → 书面腔回流；"
+                 "拿不准就不改 → 凑改动。发现自己往任一方向漂，先按本文件的标准复位再动笔。")
+    lines.append("重读只算判断材料，不额外产出内容：仍然只交 fixes.json。\n")
     if context_hint:
         lines.append("## 全局上下文")
         lines.append(f"先读 `{context_hint}` 的「章节核心」（每章 2-4 条：主线/情节/"

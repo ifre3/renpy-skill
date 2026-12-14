@@ -206,6 +206,20 @@ class TestPromptDirectionGuard(unittest.TestCase):
         self.assertIn("不要自己跑 apply", md)
         self.assertIn("分发者", md)
 
+    def test_prompt_carries_reread_cadence(self):
+        """2026-12-10 防漂移：长会话连跑时模型会被自己前几批的产出带偏
+        （逐行找茬 / 书面腔回流 / 凑改动），prompt 必须带「每 2 批重读提示词」
+        的复位节拍，且明确重读哪几段、不额外产出内容。"""
+        items = [{"file": "a.rpy", "line": 1, "type": "tb",
+                  "orig": "Hi", "trans": "嗨", "char": ""}]
+        md = P.render_prompt(1, items, ["s1"], False, [], [], None)
+        self.assertIn("重读节拍", md)
+        self.assertIn("每审完 2 批", md)
+        self.assertIn("你的角色", md)
+        self.assertIn("禁止改动", md)
+        self.assertIn("逐行找茬", md)
+        self.assertIn("凑改动", md)
+
 
 class TestReasonClassification(unittest.TestCase):
     """改动分流：style / hard / mixed / unknown；只做账本统计，不改判定。"""
