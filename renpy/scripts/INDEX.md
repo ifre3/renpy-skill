@@ -58,7 +58,7 @@
 | `autotranslate.py` | autotranslate.py — Ren'Py TL 增量批量翻译工具（统一管线） | — |
 | `fix_missing_tags.py` | fix_missing_tags.py — 修复译文中丢失的 Ren'Py 文本标签 | `fixtags` |
 | `fix_translation_comments.py` | TL 注释行英文检测与恢复工具 | `fixcomments` |
-| `image_text.py` | 图片烧录文字汉化：rpa 图片上烧录的文字不是字符串，translate 块碰不到，只能替换图片。 | `imagetext` |
+| `image_text.py` | 图片烧录文字：rpa 图片上的文字不是字符串，translate 块碰不到；默认只读盘点，替换图片需用户明确授权。 | `imagetext` |
 | `patch_glyphs.py` | patch_glyphs.py — 给字体补齐译文里缺失的字形（字体缺字根因的治本修复）。 | — |
 | `patch_renpy_say.py` | patch_renpy_say.py — 用外部 CSV 匹配规则替换 Ren'Py game/ 下 renpy.say() 中的硬编码英文文本 | `patchsay` |
 | `sync_namebox_translation.py` | 角色名字框翻译工具 | `namebox` |
@@ -124,6 +124,7 @@
 | `generic_terms.py` | 中文变体发现用的两张词表：英文泛称 + 汉语高频非人名词。 | — |
 | `lang_names.py` | Ren'Py 语言码 ↔ 英文展示名映射与默认语言（零依赖叶子模块，只放数据与纯函数）。 | — |
 | `namebox.py` | 名字栏（namebox）识别与字符串翻译查找的共享实现。 | — |
+| `polish_criteria.py` | 润色判据单一出处：封闭标签集 / 已否决做法 / 语用检查维度。 | — |
 | `rpa_index.py` | rpa_index.py — 读取 Ren'Py .rpa 归档的文件名清单（不做解包）。 | — |
 | `rpy_syntax.py` | Ren'Py 翻译文本的轻量解析工具。 | — |
 | `state_ledger.py` | 长流程状态账本（translate / polish / creation）的读写工具。 | — |

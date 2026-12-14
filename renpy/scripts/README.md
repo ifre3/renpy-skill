@@ -77,7 +77,7 @@ python autotranslate.py apply game/tl/schinese                        # 4. 回�
 
 ## polish/ — 译文润色（trans 的下游）
 
-`extract_say.py` 抽条目 → `screen_suspicious.py`（翻译腔）+ `screen_quality.py`（硬性质：外文残留/假名/半角标点/简繁混排/相似度漏翻）零 token 筛行 → `direct_polish.py`（可选，无 API 规则层先洗机翻味，--apply 回填） → `plan_batches.py` 按场景切批并生成每批**连续剧本块**提示词（不截断长句、角色为审稿人、只输出改动行） → AI 审稿产出 `fixes.json` → `merge_polish.py` → `translate/autotranslate.py apply --overwrite`。全部不碰 tl 直到回填那一步。**机翻矫正（规则层）与审稿（AI 层）是两层，不要混为一谈**——详见 polish/README.md 与 [../references/translation_polish.md](../references/translation_polish.md)。
+`extract_say.py` 抽条目 → `screen_suspicious.py`（翻译腔）+ `screen_quality.py`（硬性质：外文残留/假名/半角标点/简繁混排/相似度漏翻）零 token 筛行 → `direct_polish.py`（可选，无 API 规则层先洗机翻味，--apply 回填） → `plan_batches.py` 按场景切批并生成每批**连续剧本块**提示词（不截断长句、角色为本地化译者、带语用与否决清单、只输出改动行） → AI 审稿产出 `fixes.json`（+ 可选 `judgements.json`） → `merge_polish.py` → `translate/autotranslate.py apply --overwrite`。全部不碰 tl 直到回填那一步。**机翻矫正（规则层）与审稿（AI 层）是两层，不要混为一谈**——详见 polish/README.md 与 [../references/translation_polish.md](../references/translation_polish.md)。
 
 两道门闸在三层上的位置：
 

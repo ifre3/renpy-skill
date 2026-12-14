@@ -44,6 +44,12 @@ if _POLISH not in sys.path:
 
 import merge_polish as M  # noqa: E402
 import plan_batches as P  # noqa: E402
+import review_fixes as R  # noqa: E402
+
+_SHARED = os.path.join(_TOOLS, "shared")
+if _SHARED not in sys.path:
+    sys.path.insert(0, _SHARED)
+import polish_criteria as PC  # noqa: E402
 
 
 def _e(file, line, scene_hint=None, char="", orig="Hi", trans="嗨"):
@@ -681,10 +687,11 @@ class TestTierSplit(unittest.TestCase):
         self.assertIn("只列出", md)
 
     def test_editor_framing_not_fix_three_things(self):
-        """角色定义应是审稿人通读，而不是「做三件事」的矫正清单。"""
+        """角色是本地化译者（语用对等），不是「做三件事」的矫正清单。"""
         items = [_e("a.rpy", 1, "s1")]
         md = self._md(items)
-        self.assertIn("审稿", md)
+        self.assertIn("本地化译者", md)
+        self.assertIn("语用", md)
         self.assertIn("连贯", md)
 
 
@@ -904,6 +911,129 @@ class TestBudgetContextIncremental(unittest.TestCase):
         allow, path = load_allowlist_set(root)
         self.assertEqual(allow, {"sumu", "koikatsu"})
         self.assertTrue(path and path.name == "glossary_allowlist.json")
+
+
+class TestPolishCriteria(unittest.TestCase):
+    """判据三件套（2026-12-15）：封闭标签 / 否决清单 / 语用维度。"""
+
+    def test_labels_are_closed_five(self):
+        self.assertEqual(PC.label_keys(), ("must", "may", "keep", "false", "hold"))
+        for k in PC.label_keys():
+            self.assertTrue(PC.JUDGE_LABELS[k]["zh"])
+            self.assertTrue(PC.JUDGE_LABELS[k]["rule"])
+
+    def test_normalize_accepts_aliases(self):
+        self.assertEqual(PC.normalize_label("必改"), ("must", True))
+        self.assertEqual(PC.normalize_label("  KEEP "), ("keep", True))
+        self.assertEqual(PC.normalize_label("pass"), ("keep", True))
+        self.assertEqual(PC.normalize_label("误报"), ("false", True))
+
+    def test_unknown_label_falls_back_to_hold(self):
+        """自造类别不许进统计——兜底成待核并标不合法。"""
+        self.assertEqual(PC.normalize_label("差不多行"), ("hold", False))
+        self.assertEqual(PC.normalize_label(None), ("hold", False))
+
+    def test_banned_practices_carry_evidence_level(self):
+        self.assertGreaterEqual(len(PC.BANNED_PRACTICES), 5)
+        for p in PC.BANNED_PRACTICES:
+            self.assertIn(p["evidence"], ("实测", "经验"))
+            self.assertTrue(p["ban"] and p["why"])
+
+    def test_pragmatic_checks_present(self):
+        """语用维度必须覆盖称呼/会话含义/语气强度这三类高频错位。"""
+        names = [n for n, _ in PC.PRAGMATIC_CHECKS]
+        self.assertGreaterEqual(len(names), 5)
+        self.assertEqual(len(names), len(set(names)))
+        self.assertTrue(any("称呼" in n for n in names))
+        self.assertTrue(any("会话含义" in n for n in names))
+        self.assertTrue(any("语气强度" in n for n in names))
+
+
+class TestPromptInjectsCriteria(unittest.TestCase):
+    """三件套必须真的落进 AI 读到的提示词，而不是只躺在模块里。"""
+
+    def _md(self):
+        return P.render_prompt(1, [_e("a.rpy", 1, "s1")], ["s1"], False,
+                               [], [], None)
+
+    def test_banned_section_present(self):
+        md = self._md()
+        self.assertIn("已否决的做法", md)
+        self.assertIn("永不执行", md)
+        self.assertIn(PC.BANNED_PRACTICES[0]["name"], md)
+
+    def test_pragmatic_section_present(self):
+        md = self._md()
+        self.assertIn("语用检查", md)
+        self.assertIn(PC.PRAGMATIC_CHECKS[0][0], md)
+
+    def test_judgements_and_labels_present(self):
+        md = self._md()
+        self.assertIn("judgements.json", md)
+        for k in PC.label_keys():
+            self.assertIn(f"`{k}`", md)
+
+
+class TestAuditFourColumns(unittest.TestCase):
+    """四列口径：原始候选 / 有效命中 / 拟改 / 保留（+ 误报/待核/未标）。"""
+
+    def _pool(self, n):
+        return [_e("a.rpy", i) for i in range(1, n + 1)]
+
+    def _fixes(self, lines):
+        return {f"a.rpy:{i}": "改过的译文" for i in lines}
+
+    def test_four_columns_math(self):
+        pool = self._pool(10)
+        fixes = self._fixes([1, 2, 3])
+        judg = {f"a.rpy:{i}": {"label": "keep", "reason": "语域"}
+                for i in (4, 5, 6, 7)}
+        judg.update({f"a.rpy:{i}": {"label": "false"} for i in (8, 9)})
+        judg["a.rpy:10"] = {"label": "hold"}
+        s = R.audit_counts(pool, fixes, None, judg)
+        self.assertEqual(s["candidates"], 10)
+        self.assertEqual(s["false"], 2)
+        self.assertEqual(s["hold"], 1)
+        self.assertEqual(s["effective"], 7)      # 10 - 2 - 1
+        self.assertEqual(s["changed"], 3)
+        self.assertEqual(s["keep"], 4)
+        self.assertEqual(s["unlabeled"], 0)      # 7 - 3 - 4
+
+    def test_unlabeled_flagged_when_ledger_incomplete(self):
+        pool = self._pool(10)
+        s = R.audit_counts(pool, self._fixes([1]), None,
+                           {"a.rpy:2": {"label": "keep"}})
+        self.assertEqual(s["unlabeled"], 8)      # 10 - 1 - 1
+        self.assertIn("未标", R.format_audit("x", s))
+
+    def test_invalid_label_counted_as_hold(self):
+        s = R.audit_counts(self._pool(4), {}, None,
+                           {"a.rpy:1": {"label": "自造"}})
+        self.assertEqual(s["invalid_labels"], 1)
+        self.assertEqual(s["hold"], 1)
+        self.assertEqual(s["effective"], 3)
+
+    def test_no_judgements_keeps_legacy_shape(self):
+        s = R.audit_counts(self._pool(4), self._fixes([1]))
+        self.assertNotIn("labels", s)
+        self.assertEqual(s["changed"], 1)
+
+    def test_write_state_backfills_batch_counts(self):
+        out = Path(tempfile.mkdtemp()) / "polish_state.json"
+        out.write_text(json.dumps({"batches": [
+            {"no": 96, "counts": {"candidates": 0}}]}), encoding="utf-8")
+        stats = R.audit_counts(self._pool(10), self._fixes([1, 2]), None,
+                               {"a.rpy:3": {"label": "false"}})
+        rc = R._write_counts(out, 96, stats)
+        self.assertEqual(rc, 0)
+        state = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(state["batches"][0]["counts"]["candidates"], 10)
+        self.assertEqual(state["batches"][0]["counts"]["changed"], 2)
+        self.assertEqual(state["batches"][0]["counts"]["false"], 1)
+
+    def test_batch_no_from_pool_name(self):
+        self.assertEqual(R._batch_no_from("batch_096.json"), 96)
+        self.assertEqual(R._batch_no_from("entries.json"), -1)
 
 
 if __name__ == "__main__":

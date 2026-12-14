@@ -43,6 +43,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
+from polish_criteria import normalize_label  # noqa: E402
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
@@ -180,12 +183,19 @@ def pick_review(changed: list, n: int = 5, seed: int = 42, all_rows=False) -> li
     return flagged + picked
 
 
-def audit_counts(pool: list, fixes: dict, hits_by_key=None) -> dict:
+def audit_counts(pool: list, fixes: dict, hits_by_key=None, judgements=None) -> dict:
     """控制样本/批次的改动率摘要，供 ``--audit`` 与跨批对比使用。
 
     ``not_output`` = 池里没出现在 fixes 的行（按约定视为不用改）；
     ``explicit_unchanged`` = 模型明确输出了等于旧译的值（merge 会剔除）。
     改动率的分母是**池条目数**，不是 fixes 键数。
+
+    传 ``judgements``（模型交的 ``file:line -> {label, reason}``）时额外给出
+    四列计数：原始候选 / 有效命中 / 拟改 / 保留，外加误报、待核、未标——
+
+    - **有效命中** = 原始候选 − 误报 − 待核（判据确认确属问题的行）
+    - **未标** = 有效命中 − 拟改 − 保留 − 待改：模型既没改也没给判定的行。
+      它不该长期大于 0；大于 0 说明台账没交全，四列就不可信。
     """
     changed, explicit_unchanged, missing = changed_entries(
         pool, fixes, hits_by_key)
@@ -194,7 +204,7 @@ def audit_counts(pool: list, fixes: dict, hits_by_key=None) -> dict:
     for c in changed:
         key = c.get("reason") or "unknown"
         reasons[key] = reasons.get(key, 0) + 1
-    return {
+    out = {
         "pool": pool_n,
         "changed": len(changed),
         "not_output": max(0, pool_n - len(changed)),
@@ -203,6 +213,29 @@ def audit_counts(pool: list, fixes: dict, hits_by_key=None) -> dict:
         "change_rate": round(len(changed) / pool_n, 4) if pool_n else 0.0,
         "reasons": reasons,
     }
+    if judgements:
+        labels = {k: 0 for k in ("must", "may", "keep", "false", "hold")}
+        invalid = 0
+        for val in judgements.values():
+            raw = val.get("label") if isinstance(val, dict) else val
+            key, ok = normalize_label(raw)
+            if not ok:
+                invalid += 1
+            labels[key] += 1
+        effective = max(0, pool_n - labels["false"] - labels["hold"])
+        pending = labels["must"] + labels["may"]   # 说该改却没落到 fixes
+        out.update({
+            "labels": labels,
+            "invalid_labels": invalid,
+            "candidates": pool_n,
+            "effective": effective,
+            "keep": labels["keep"],
+            "false": labels["false"],
+            "hold": labels["hold"],
+            "pending": pending,
+            "unlabeled": max(0, effective - len(changed) - labels["keep"] - pending),
+        })
+    return out
 
 
 def render_sheet(rows: list, label: str, stats: dict) -> str:
@@ -233,10 +266,53 @@ def render_sheet(rows: list, label: str, stats: dict) -> str:
 def format_audit(label: str, stats: dict) -> str:
     """一行审计摘要：改动率 + reason 分流，便于贴进 run_log。"""
     reasons = " / ".join(f"{k} {v}" for k, v in sorted(stats["reasons"].items()))
-    return (f"{label}：池 {stats['pool']} 条，改动 {stats['changed']}，"
+    line = (f"{label}：池 {stats['pool']} 条，改动 {stats['changed']}，"
             f"未输出 {stats['not_output']}，显式未改 {stats['explicit_unchanged']}，"
             f"无锚点 {stats['missing']}，改动率 {stats['change_rate']*100:.1f}%；"
             f"reason: {reasons or '无改动'}")
+    if "labels" in stats:
+        line += (f"\n  四列：原始候选 {stats['candidates']} / 有效命中 {stats['effective']}"
+                 f" / 拟改 {stats['changed']} / 保留 {stats['keep']}"
+                 f"（误报 {stats['false']}，待核 {stats['hold']}，"
+                 f"未标 {stats['unlabeled']}，说改未改 {stats['pending']}）")
+        if stats["unlabeled"]:
+            line += "\n  ⚠ 未标 > 0：judgements 没交全，四列此刻不可信"
+        if stats["invalid_labels"]:
+            line += (f"\n  ⚠ {stats['invalid_labels']} 条标签不在封闭集内，"
+                     f"已归入「待核」")
+    return line
+
+
+def _batch_no_from(path) -> int:
+    """`batch_096.json` → 96；认不出返回 -1（由调用方报错）。"""
+    m = re.search(r"(\d+)", Path(path).stem)
+    return int(m.group(1)) if m else -1
+
+
+def _write_counts(state_path, batch_no, stats) -> int:
+    """把四列计数回填进 polish_state.json 对应批次（唯一写账本入口）。"""
+    p = Path(state_path)
+    try:
+        state = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"[错误] 账本读取失败: {exc}")
+        return 2
+    for b in state.get("batches", []):
+        if b.get("no") == batch_no:
+            b["counts"] = {
+                "candidates": stats["candidates"],
+                "changed": stats["changed"],
+                "keep": stats["keep"],
+                "false": stats["false"],
+                "hold": stats["hold"],
+                "unlabeled": stats["unlabeled"],
+            }
+            p.write_text(json.dumps(state, ensure_ascii=False, indent=1),
+                         encoding="utf-8")
+            print(f"账本已回填批次 {batch_no:03d}: {b['counts']}")
+            return 0
+    print(f"[错误] 账本里没有批次 {batch_no}（--batch-no 指定?)")
+    return 2
 
 
 def main(argv=None):
@@ -261,6 +337,13 @@ def main(argv=None):
                     help="对照批次的 fixes（与 --compare-pool 搭配）")
     ap.add_argument("--audit-json", default=None,
                     help="审计摘要 JSON 输出路径（可选）")
+    ap.add_argument("--judgements", default=None,
+                    help="模型交的判定台账 JSON（file:line -> {label, reason}）："
+                         "有它才出「原始候选/有效命中/拟改/保留」四列")
+    ap.add_argument("--write-state", default=None, metavar="POLISH_STATE_JSON",
+                    help="把四列计数回填进账本对应批次（唯一写账本的入口）")
+    ap.add_argument("--batch-no", type=int, default=None,
+                    help="回填批次号（默认从 pool 文件名 batch_NNN 推断）")
     args = ap.parse_args(argv)
 
     try:
@@ -272,6 +355,17 @@ def main(argv=None):
     if not isinstance(pool, list) or not isinstance(fixes, dict):
         print("[错误] pool 须为条目列表，fixes 须为 {file:line: 新译文} 对象")
         return 2
+
+    judgements = None
+    if args.judgements:
+        try:
+            judgements = json.loads(Path(args.judgements).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"[错误] 判定台账读取失败: {exc}")
+            return 2
+        if not isinstance(judgements, dict):
+            print("[错误] judgements 须为 {file:line: {label, reason}} 对象")
+            return 2
 
     hits_by_key = {}
     for c in args.candidates:
@@ -291,8 +385,8 @@ def main(argv=None):
 
     changed, unchanged, missing = changed_entries(pool, fixes, hits_by_key)
 
-    if args.audit:
-        summary = audit_counts(pool, fixes, hits_by_key)
+    if args.audit or args.write_state:
+        summary = audit_counts(pool, fixes, hits_by_key, judgements)
         print(format_audit("本批/控制样本", summary))
         compare = None
         if args.compare_pool and args.compare_fixes:
@@ -314,6 +408,17 @@ def main(argv=None):
             Path(args.audit_json).write_text(json.dumps(
                 {"target": summary, "compare": compare}, ensure_ascii=False,
                 indent=1), encoding="utf-8")
+        if args.write_state:
+            if "candidates" not in summary:
+                print("[错误] --write-state 需要 --judgements：没有判定台账就没有四列")
+                return 2
+            no = args.batch_no if args.batch_no is not None else _batch_no_from(args.pool)
+            if no < 0:
+                print("[错误] 推断不出批次号，用 --batch-no 指定")
+                return 2
+            rc = _write_counts(args.write_state, no, summary)
+            if rc:
+                return rc
         return 0
     rows = pick_review(changed, n=args.n, seed=args.seed, all_rows=args.all)
     stats = {"changed": len(changed), "unchanged": len(unchanged),

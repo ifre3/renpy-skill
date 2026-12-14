@@ -60,6 +60,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
 from allowlist import is_allowed, load_allowlist_set  # noqa: E402
+from polish_criteria import (  # noqa: E402
+    banned_for_prompt,
+    labels_for_prompt,
+    pragmatics_for_prompt,
+)
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -573,9 +578,10 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
                      "人物/专名/语气），用它把握全篇口吻与专名，再读本批剧本；")
         lines.append("未出现的章节不要据此增删内容。\n")
     lines.append("## 你的角色")
-    lines.append("你是这段剧本的**中文母语审稿人**。目标是让译文读起来像"
-                 "**简体中文母语者写的**——流畅、自然、没有翻译腔。下面按场景给出"
-                 "连续对白，请像读稿一样通读，判断哪里读着不像母语者写的。")
+    lines.append("你是这段剧本的**本地化译者**（英→中），不是给中文挑刺的审稿人。"
+                 "判断标准不是「中文写得好不好」，而是「这句话在中文里、对这个角色、"
+                 "在这个场合，会不会这么说」——语用对等优先于文字漂亮。下面按场景给出"
+                 "连续对白，请像排戏一样通读，判断哪里**本地化没做到位**。")
     lines.append("")
     level = intensity if intensity in INTENSITY_LEVELS else "normal"
     if level == "dense":
@@ -589,11 +595,16 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
                      "只改确实读着别扭的少数行，拿不准就不改。")
         lines.append("- 这是防守式最小改动档，宁可少改——禁止为了「显得在干活」而凑改动。")
     else:
-        lines.append("**标准：读着别扭、不像母语者写的才改。**")
+        lines.append("**标准：读着别扭、不像母语者写的才改——先求流畅，再求语用对位。**")
         lines.append("- 不顺（语序生硬、词不达意、冗余、语气与角色不符、和前后句不连贯）"
                      "→ 主动改：语序重组、增删连接词、拆分过长的句子都可以。")
         lines.append("- 已经顺、像母语者写的 → **保持原样**，不要为了文采去动它。")
         lines.append("- 逐句找茬式改写会让通顺的句子变差——这是润色的头号副作用。")
+    lines.append("")
+    lines.append("## 语用检查（挑不出语病、但仍然不对位的地方）")
+    lines.append("本地化的判据不只是通顺。下面这几类错位**读着很顺但意思或关系变了**，"
+                 "是审稿人视角最容易漏的：")
+    lines.extend(pragmatics_for_prompt())
     if style_card:
         lines.append("")
         lines.append("## 风格卡（本项目硬规则，压过下面的默认判断）")
@@ -633,6 +644,12 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
     lines.append(guard)
     lines.append("- **只做一轮**：通读完全批后一次性输出，不要反复推敲旧译文。")
     lines.append("禁止增删剧情信息（不要加原文没有的细节，也不要丢原文有的）。\n")
+    lines.append("## 已否决的做法（实测推翻，永不执行）")
+    lines.append("下面这些写法看起来都像在「去翻译腔 / 去 AI 味」，实际把稿子改坏，"
+                 "已在实测里被推翻。**不是建议，是禁令**；依据等级标在括号里"
+                 "（实测 / 经验），别自行放宽：")
+    lines.extend(banned_for_prompt())
+    lines.append("")
     lines.append("## 怎么读这批")
     lines.append("每条只给**译文**——语病、语序、冗余、语气这类问题，读中文就能判断。")
     lines.append("标了 `⚠` 的那几条额外给了**原文**：它们有外文残留或长度异常，"
@@ -681,7 +698,18 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
     lines.append("}")
     lines.append("```")
     lines.append("")
-    lines.append(f"共 {len(items)} 条待读。**你只产出 fixes.json**——结构门"
+    lines.append("### 另交 judgements.json（判定台账）")
+    lines.append("凡你判过但**没改**的行，写进第二份 JSON：键同为 `file:line`，"
+                 "值是 `{\"label\": \"...\", \"reason\": \"一句话\"}`。label 只能从"
+                 "下面五个里选——自造类别一律归入「待核」，不落成新类别"
+                 "（否则保留率/误报率这些数就不可比了）：")
+    lines.extend(labels_for_prompt())
+    lines.append("`fixes.json` 只放改动行，`judgements.json` 只放未改动判定，两者不要混。"
+                 "缺这份台账也能回填，但「误报率 / 保留率」就统计不出来，"
+                 "下一轮无法判断筛行器准不准。")
+    lines.append("")
+    lines.append(f"共 {len(items)} 条待读。**你只产出 fixes.json（+ 可选 judgements.json）**"
+                 "——结构门"
                  "（merge_polish）→ 语义抽检（review_fixes）→ 回填（apply）→ 账本，"
                  "全部由分发者统一执行。不要自己跑 apply、不要改账本、不要动 tl 文件，"
                  "也不需要读技能文档：本 prompt 已含全部所需指令。")
@@ -939,6 +967,10 @@ def main():
             "json": f"{stem}.json",
             "prompt": f"{stem}.prompt.md",
             "count": len(items),
+            # 四列计数（原始候选 / 拟改 / 保留 / 误报）初值；由
+            # `review_fixes.py --stats --write-state` 回填，账本因此可跨轮比。
+            "counts": {"candidates": len(items), "changed": 0,
+                       "keep": 0, "false": 0, "hold": 0, "unlabeled": 0},
             "files": files,
             "scenes": scenes,
             "split": bool(split),
