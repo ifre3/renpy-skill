@@ -1833,7 +1833,10 @@ def lint_table(args, game_dir, labels, rpy_files, chain_path, chain_text, table)
                           % (name, len(pos), ", ".join("#%d" % p for p in pos)))
 
     # 2) 标签是否存在
-    missing = [n for n in order if n not in labels]
+    # 补丁自己定义的标签 (时间过渡旁白 lm_time_* / lm_day_between_dreams 等) 不在
+    # parse_game 的结果里 (它跳过 zzz_linear_mode 之类的补丁文件), 但确实存在,
+    # 不算缺标签。
+    missing = [n for n in order if n not in labels and n not in chain_labels]
     if missing:
         for name in missing[:10]:
             errors.append("表项 '%s' 在游戏里不存在（拼错 / 事件被删 / 章节没打包）" % name)

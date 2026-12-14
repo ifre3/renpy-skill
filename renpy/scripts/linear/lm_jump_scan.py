@@ -104,6 +104,10 @@ def scan(game_dir, patch=None, fan_in=4):
     ends = lm._skip_names(text)
 
     labels, rpy_files, _dups = lm.parse_game(gdir)
+    # parse_game 跳过补丁文件本身, 但补丁里定义的标签 (时间过渡旁白 lm_time_* /
+    # lm_day_between_dreams 等) 确实存在: 不算缺标签, 也不参与 jump 扫描 —— 它们
+    # 由一个统一出口 (lm_leave_transition) 收束, 不存在被回调劫持的分支。
+    patch_labels = set(re.findall(r"^label\s+(%s)\s*:" % IDENT, text, re.M))
     cache = {}
     in_table = set(order)
     refs = _refs(rpy_files, labels, in_table)
@@ -112,7 +116,8 @@ def scan(game_dir, patch=None, fan_in=4):
     for lbl in order:
         info = labels.get(lbl)
         if info is None:
-            missing.append(lbl)
+            if lbl not in patch_labels:
+                missing.append(lbl)
             continue
         for i, line in enumerate(_body(info, cache)):
             m = JUMP_RE.match(line)

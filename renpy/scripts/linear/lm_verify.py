@@ -91,6 +91,7 @@ def idents_of(expr):
     expr = re.sub(r"'(?:[^'\\]|\\.)*'", " ", expr)          # '...' 字符串
     expr = re.sub(r"\b" + IDENT + r"(?:\." + IDENT + r")+\b", " ", expr)  # X.Y(.Z) 属性链
     expr = re.sub(r"\b(" + IDENT + r")\s*=(?!=)", " ", expr)  # kw= 关键字参数
+    expr = re.sub(r"\b" + IDENT + r"\s*\(", " ", expr)     # 函数调用名 foo( 不是 flag
     return [t for t in re.findall(IDENT, expr)
             if t not in NON_FLAG and t not in STMT_KW]
 
@@ -368,12 +369,17 @@ def main():
             if got != expect:
                 d_bad.append("%s -> 返回 %r, 期望 %r" % (desc, got, expect))
 
-        # case1: 前方目标但中间有未播弧线, 必须拦截
+        # case1: 前方目标但中间有未播场景, 必须拦截
         # (过滤式 all(_l for ... if _l in _done) 在此恒为 True, 抓 P0-1 复发)
-        c1 = idx_map.get("grace_poster_intro")
-        if c1 is not None and "Grace_confronts" in idx_map:
-            run_case("跨过未播弧线 (grace_poster_intro→Grace_confronts)",
-                     "Grace_confronts", story[c1], set(story[:c1 + 1]), False)
+        # 起点与目标之间必须真的隔着一场未播: 目标紧邻起点时切片为空, 放行才是正确
+        # 语义 (Grace 对质现已紧接 grace_poster_intro, 拿它当跳序样本会误报)
+        c1 = idx_map.get("izraclimaxevent", 0)
+        t1 = "Grace_confronts" if idx_map.get("Grace_confronts", 0) > c1 + 1 else None
+        if t1 is None:
+            t1 = story[min(c1 + 2, len(story) - 1)]
+        if idx_map.get(t1, 0) > c1 + 1:
+            run_case("跨过未播场景 (%s→%s)" % (story[c1], t1),
+                     t1, story[c1], set(story[:c1 + 1]), False)
         else:
             t1 = next((story[i] for i in range(1, len(story)) if story[i] not in set(story[:1])), None)
             if t1:
@@ -387,6 +393,11 @@ def main():
         if c3 + 1 < len(story):
             run_case("中间全已播 → 放行 (%s)" % story[c3 + 1],
                      story[c3 + 1], story[c3], set(story), True)
+        # case3b: 紧邻的前方目标, 中间没有可跳过的场景 → 放行 (空切片语义) 
+        c3b = idx_map.get("grace_poster_intro")
+        if c3b is not None and c3b + 1 < len(story):
+            run_case("紧邻目标 → 放行 (%s)" % story[c3b + 1],
+                     story[c3b + 1], story[c3b], set(story[:c3b + 1]), True)
         # case4: 目标不在表内 (class_scene 等调度标签), 交给游戏路由
         t4 = next((l for l in router if l not in story_set), None)
         if t4:
