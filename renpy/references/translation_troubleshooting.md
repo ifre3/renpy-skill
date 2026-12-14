@@ -1,6 +1,6 @@
 # Ren'Py 汉化常见问题手册
 
-> 基于 Ren'Py 8.5.3 源码分析与实际汉化项目经验编写。
+> 基于 Ren'Py 8.5.3 / 8.6.2 源码分析与实际汉化项目经验编写。
 > 面向对象：正在进行或计划进行 Ren'Py 游戏汉化的译者/开发者。
 >
 > 每条问题包含：现象 → 原因（含源码依据） → 如何发现 → 修复方法
@@ -173,6 +173,28 @@ textbutton _("Play"):
 **发现：** `check_ui_text.py` 会报 `INFO` 级别的提示（`is_pure_literal()` 检测）。
 
 **修复：** 移除 screen 中纯文本上的 `_()`。
+
+---
+
+### 2.5 升到 8.6 后声音块的译文失效（翻译 ID 变了）
+
+**现象：** 游戏升到 8.6，或用 8.6 SDK 重跑过 `translate` 后，个别片段还是原文；
+`lint` 报 `Orphan Translations`，id 形如 `start_d41d8cd9`（空摘要）。
+普通的「voice + 台词」块不受影响，中招的是「只有 voice / voice sustain 等非 Say 语句」的块。
+
+**原因：** 翻译 ID 是块的源码摘要。8.5 及更早只把 Say 的代码计入，voice-only 块的
+摘要恒为空（`d41d8cd9`）；8.6 的 `config.tlid_only_considers_say` 只对「含 Say 的块」
+过滤，voice-only 块改成把 `voice "...ogg"` 行计入——id 变了，旧 tl 块成孤儿，
+运行时按新 id 找不到译文，回退原文。
+
+**发现：** `renpy-tools-cli.py tlcheck <项目> --stale`，或 SDK `lint` 的 Orphan Translations 段。
+
+**修复（按优先级）：**
+
+1. 用**目标游戏自带引擎**重跑 `translate <lang>` 对齐 id（最稳，见 [sdk_config.md](sdk_config.md) 版本对锁）；
+2. 已有旧 tl：把这些块的 `old` 文本与新骨架核对后搬过去（内容没变，只是 id 变了），別整批重译；
+3. `define config.tlid_only_considers_say = False` 只能救回「含 Say 的块」，
+   voice-only 块的 8.5 空摘要行为没有开关。
 
 ---
 

@@ -1,7 +1,7 @@
 # community_playbook — 社区经验学习台账（保持不脱节）
 
 > 用途：把 Ren'Py 社区已验证的经验沉淀成可复查的记录，并定义「何时去社区学什么、
-> 怎么验证、怎么入账」。skill 每次吸收社区知识后在此追加，并同步 CHANGELOG。
+> 怎么验证、怎么入账」。skill 每次吸收社区知识后在此追加，并在 `git log`/`docs/` 维护记录里留痕。
 > 与 [sandbox_linear_design.md](sandbox_linear_design.md) 的关系：本文件管**来源与更新机制**，
 > 那篇管**已沉淀的设计知识本体**。
 
@@ -70,7 +70,7 @@
   解包发行版（Dissonance/AfterDark 这类）且脚本可读。
 - **学习流程**：按渠道清单检索 → 优先找能读源码的（发行版脚本 > 帖内代码 > 二手描述）
   → 提取可验证事实 → 标注「源码核实/作者原话/玩家实测」→ 写入本台账 +
-  需要的 references → 挂 SKILL.md 索引 → 更新 CHANGELOG（本机留档，不入 git）→ 跑 `scripts/tests` 回归。
+  需要的 references → 挂 SKILL.md 索引 → 跑 `scripts/tests` 回归（变更历史交给 `git log`，不再手写台账）。
 - **验证纪律**：能读源码的不引二手；引用附来源 URL；入库日期必填；玩家实测类结论
   写「多人复现」而非「普遍现象」。
 - **定期复查**：每次 Ren'Py 8.x 发布后，抽查本台账与 renpy_gotchas.md 是否仍成立
@@ -99,4 +99,4 @@
 | AiNiee-Next（ShadowLoveElysia） | TUI/CLI，文件夹监听全自动 | 系列作品增量术语 + 防剧透术语注入 | 2026-05 | 与 skill「AI 无人工补位」同思路的社区实现 |
 | MTool | GUI（付费订阅），跨 18 引擎 | 实时翻译/注入 + 变量编辑器 | 2026-10-22 发版（Ren'Py 插件先行版 336MB） | 玩家向；分句切割损害质量（LinguaGacha 文档），skill 润色管线不截断长句即针对同类问题 |
 | RenpyThief / LunaTranslator / GalTransl / Sakura | GUI | OCR/注入式实时翻译、补丁制作、VN 专用 LLM | 均活跃（2026-09/10） | 外挂汉化生态，与内嵌补丁流程互补 |
-| Ren'Py 官方（SDK） | CLI + Launcher | lint / translate / 打包 / Automated Testing（8.5 新特性） | 8.5.2（2026-03） | skill 的 lint/打包/翻译导出走官方能力；版本差异见 SKILL.md 判据表 |
+| Ren'Py 官方（SDK） | CLI + Launcher | lint / translate / 打包 / Automated Testing（8.5 起）；8.6 起 SDL3、测试跑完即退 | 8.6.2（2026-11） | skill 的 lint/打包/翻译导出走官方能力；8.5↔8.6 行为差异与版本对锁见 [sdk_config.md](sdk_config.md) |

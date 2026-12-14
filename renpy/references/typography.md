@@ -125,6 +125,23 @@ screen language_picker():
 
 若不想持久化字号偏好，至少在 `init python` 里按语言给 `gui.text_size` 等变量重赋值（见 [advanced_tools.md](advanced_tools.md) 方法 4）。
 
+### 5.1 8.6 起：`config.font_size_adjust` 按字体文件调字号（不改字体、不改 gui）
+
+同一字号下不同字体的视觉大小不同（思源黑体比 Noto Serif 显大）。8.6 新增按字体文件名的
+乘数/函数，渲染时统一缩放，不必逐处改 `gui.text_size`，也不必改字体文件：
+
+```renpy
+define config.font_size_adjust = {
+    "fonts/NotoSansSC-Regular.otf": 0.92,
+    "fonts/SourceHanSerifSC-Regular.otf": 1.0,
+    # 也可以给函数：lambda fn, size: size + 1 之类
+}
+```
+
+键是字体路径（传给 `Text(..., font=...)` 的那个字符串），乘数与字号无关、全局生效；
+改它就等于改**所有**用该字体的文本——先用一小段对白目验再铺开。老游戏（声明兼容 8.5）
+不认这个变量，仍然只能改字体文件或 gui 变量。
+
 ---
 
 ## 六、outline 描边不随字号缩放

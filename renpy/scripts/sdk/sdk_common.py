@@ -72,7 +72,9 @@ def find_platform_python(sdk_path: str) -> str:
             os.path.join(lib, "py3-windows-i686", "python.exe"),
         ]
     elif sys.platform == "darwin":
+        # 8.x SDK 实际发布的是 py3-mac-universal；旧候选保留给改过目录结构的包。
         candidates = [
+            os.path.join(lib, "py3-mac-universal", "python"),
             os.path.join(lib, "py3-mac-x86_64", "python"),
             os.path.join(lib, "py3-mac-arm64", "python"),
         ]

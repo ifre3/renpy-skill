@@ -20,6 +20,31 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sdk_common import detect_sdk, find_platform_python
 
 
+#: 目录里的这些东西是过程数据，不算源码（tl/ 下的 .rpy 是译文，不是游戏脚本）
+_NON_SOURCE_DIRS = {"tl", "cache", "saves"}
+
+
+def is_rpyc_only(project_dir: str) -> bool:
+    """game/ 下（tl/cache/saves 除外）有 .rpyc 但没有任何脚本源码。"""
+    game = os.path.join(project_dir, "game")
+    if not os.path.isdir(game):
+        return False
+
+    has_source = False
+    has_rpyc = False
+    for root, dirs, files in os.walk(game):
+        dirs[:] = [d for d in dirs if d not in _NON_SOURCE_DIRS]
+        for name in files:
+            low = name.lower()
+            if low.endswith(".rpy") or low.endswith("_ren.py"):
+                has_source = True
+            elif low.endswith(".rpyc") or low.endswith(".rpymc"):
+                has_rpyc = True
+        if has_source:
+            return False
+    return has_rpyc
+
+
 class RenPyCLI:
     """Ren'Py SDK 命令行封装（高频操作）。"""
 
@@ -67,7 +92,19 @@ class RenPyCLI:
         return self._run(args)
 
     def compile(self, project_dir: str, keep_orphan_rpyc: bool = False) -> subprocess.CompletedProcess:
-        """编译 .rpy → .rpyc。"""
+        """编译 .rpy → .rpyc。
+
+        护栏：game/ 下只有 .rpyc 没有源码（发行版 / rpyc-only 汉化目标）时
+        默认拒绝——compile 会把没有同名 .rpy 的 .rpyc 改名为 `.rpyc.bak`
+        （Ren'Py 8.6 起 `--compile` 全局参数也会这么做），游戏因此起不来。
+        确需执行传 keep_orphan_rpyc=True。
+        """
+        if not keep_orphan_rpyc and is_rpyc_only(project_dir):
+            raise RuntimeError(
+                "该项目 game/ 下只有 .rpyc（没有 .rpy 源码），compile 会把它们"
+                "改名为 .rpyc.bak，游戏将无法启动。rpyc-only 项目不要 compile；"
+                "确需编译请显式传 keep_orphan_rpyc=True。"
+            )
         args = [project_dir, "compile"]
         if keep_orphan_rpyc:
             args.append("--keep-orphan-rpyc")

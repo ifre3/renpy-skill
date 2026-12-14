@@ -1,6 +1,6 @@
 # Ren'Py 工程进阶工具速查
 
-> rpyc 反编译 / rpa 解包的工具选型、版本坑、场景命令已统一收在 [player_tools.md](player_tools.md)（rpycdec 优先，含 unrpyc 8.5 边界与 unrpa RPA-3.0 失败报告），本文件不再重复；反编译另可用已装的 **renpy-script-decompile** 技能。
+> rpyc 反编译 / rpa 解包的工具选型、版本坑、场景命令已统一收在 [player_tools.md](player_tools.md)（rpycdec 优先，含 unrpyc 7.x–8.x 边界、8.6 未实测标记与 unrpa RPA-3.0 失败报告），本文件不再重复；反编译另可用已装的 **renpy-script-decompile** 技能。
 
 ## 一、字体修改完全指南
 
@@ -146,13 +146,13 @@ game/
 | renpy.cn 国内网盘汇总 | https://www.renpy.cn/thread-50-1-1.html | 蓝奏云/百度云等，更新到 2021.03 停更 |
 | GitHub Releases | https://github.com/renpy/renpy/releases | 走 ghproxy 镜像可加速 |
 
-推荐方式：从 GitHub Releases 下载，配合代理（最新稳定版以 https://www.renpy.org/release_list.html 为准，2026-10 为 8.5.3）：
+推荐方式：从 GitHub Releases 下载，配合代理（最新稳定版以 https://www.renpy.org/release_list.html 为准，2026-12 为 8.6.2；旧版按需下 8.5.x）：
 
 ```
 # 原地址
-https://github.com/renpy/renpy/releases/download/8.5.3/renpy-8.5.3-sdk.7z
+https://github.com/renpy/renpy/releases/download/8.6.2/renpy-8.6.2-sdk.7z
 # 加速代理（当前存活实例；代理经常变动，先查聚合页 https://ghproxy.link）
-https://ghproxy.net/https://github.com/renpy/renpy/releases/download/8.5.3/renpy-8.5.3-sdk.7z
+https://ghproxy.net/https://github.com/renpy/renpy/releases/download/8.6.2/renpy-8.6.2-sdk.7z
 ```
 
 Ren'Py 中文文档国内直连：

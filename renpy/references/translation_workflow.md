@@ -213,7 +213,12 @@
 python renpy-tools-cli.py tlcoverage <项目> -l schinese   # 源脚本↔tl 文件覆盖对照
 ```
 
-它利用 Ren'Py 的 tl 文件镜像约定（`game/foo/bar.rpy` → `game/tl/<lang>/foo/bar_translated.rpy`）按路径求差集，不依赖游戏结构，自定义程度高的项目也适用。缺口补法：用 SDK 跑 `renpy.py <项目> translate <lang>` 生成缺失骨架再走管线，或让机翻工具补齐那几个文件。
+它利用 Ren'Py 的 tl 文件镜像约定（`game/foo/bar.rpy` → `game/tl/<lang>/foo/bar_translated.rpy`）按路径求差集，不依赖游戏结构，自定义程度高的项目也适用。缺口补法：用 `renpy.py <项目> translate <lang>` 生成缺失骨架再走管线，或让机翻工具补齐那几个文件。
+
+> 生成骨架用**哪个**引擎有讲究：翻译 ID 是源码摘要，摘要算法随版本变。
+> 优先用目标游戏自带引擎（`游戏根/lib/py3-*/python` + `renpy.py`），或至少让 SDK
+> 版本与游戏引擎版本对齐；8.5 项目用 8.6 SDK 重跑会让 voice-only 块整类变孤儿
+> （[translation_troubleshooting.md](translation_troubleshooting.md) 2.5）。
 
 即使覆盖补满，Ren'Py 的译文骨架仍天然不全——以下几类**任何覆盖检查都看不见**，只能进游戏目验或读代码：
 

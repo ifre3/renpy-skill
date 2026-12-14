@@ -73,6 +73,16 @@ rpycdec extract-translate /path/to/game/ -l chinese
 
 ⚠️ rpyc/rpa/save 内部是 Python pickle，只处理可信来源的文件。
 
+⚠️ **rpyc-only（受保护/发行版）游戏别跑 `compile` 或 `--compile`**：Ren'Py 会把
+没有同名 `.rpy` 的 `.rpyc` 改名 `.rpyc.bak`（8.6 起 `--compile` 全局参数也会），
+游戏会因此起不来。`scripts/sdk/cli.py` 的 `compile()` 已默认拒绝，确需执行才传
+`keep_orphan_rpyc=True`。
+
+⚠️ **反编译 8.6 产物属实验性**：8.6.2 的 rpyc 魔数由 `_2025-07-06` 换为 `_2026-08-05`
+（源码摘要口径变了，8.5 的 rpyc 在 8.6 下会被当作过期重编译，rpyc-only 游戏则原样加载）。
+rpycdec / unrpyc 对 8.6 新结构未实测；失败就回退另一个工具或 renpy-script-decompile，
+别把“能解 8.5”当成“能解 8.6”。
+
 ## 存档位置（按平台）
 
 存档目录名 = 游戏内 `config.save_directory` 的值（不是游戏名）：

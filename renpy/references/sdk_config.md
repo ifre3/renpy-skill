@@ -1,6 +1,6 @@
 # SDK 配置 & CLI 参考
 
-> 本文件与 `scripts/sdk/cli.py` 的**实际签名**对齐（2026-09-30 瘦身版）。
+> 本文件与 `scripts/sdk/cli.py` 的**实际签名**对齐（2026-12-13）。
 > 所有方法返回 `subprocess.CompletedProcess`（含 `.returncode` / `.stdout` / `.stderr`），不是 dict。
 > 格式化展示用 `cli.format_result(result)`。
 
@@ -47,8 +47,8 @@ cli.lint("项目路径", error_code=True)               # 失败时返回码非�
 cli.lint("项目路径", filename="script.rpy")         # 只查单个文件
 cli.lint("项目路径", all_problems=True)
 
-cli.compile("项目路径")                             # 强制重编译
-cli.compile("项目路径", keep_orphan_rpyc=True)      # 保留孤儿 .rpyc
+cli.compile("项目路径")                             # 强制重编译；rpyc-only 项目默认拒绝（见下）
+cli.compile("项目路径", keep_orphan_rpyc=True)      # 保留孤儿 .rpyc（也是 rpyc-only 项目的唯一放行方式）
 ```
 
 ### 打包 & 分发
@@ -84,6 +84,36 @@ python cli.py "D:/my_game" translate chinese   # 翻译需要语言参数（extr
 
 可用命令：`run | lint | compile | distribute | translate | android_build | web_build`
 `--sdk` 可选；translate 需要 extra 位置参数指定语言；退出码透传子进程返回码。
+
+---
+
+## 8.6 起的行为差异（2026-12-13 在 8.5.3 / 8.6.2 上实测）
+
+8.6 换到 SDL3，`lib/py3-*` 布局和 Python 3.12 没变；真正影响本 skill 的是这几条：
+
+| 变化 | 8.5.3 | 8.6.2 | 本 skill 的处置 |
+|------|-------|-------|-----------------|
+| `renpy.exe --version` | `Ren'Py 8.5.3.26051504` | `8.6.2.26112614`（不再带前缀） | `lint_check.check_sdk_version` 的裸版本号 fallback 接得住；别按 `Ren'Py ` 前缀写新解析 |
+| `--compile`（全局参数） | 只触发重编译 | **还会把没有同名 `.rpy` 的 `.rpyc` 改名 `.rpyc.bak`** | `compile` 命令两版都这样；`cli.compile()` 已加 rpyc-only 护栏。给受保护/rpyc-only 游戏下命令时别顺手加 `--compile` |
+| 保留孤儿 rpyc | `--keep-orphan-rpyc` | 同名参数仍有效 | rpyc-only 项目确需编译时显式传 |
+| `test` 跑完 | 留在游戏里 | 跑完即退出（`config.persist_after_tests` 默认 False） | 想跑完继续玩：`--persist`（8.6 新增）或设 config |
+| test 过滤器层级 | `suite::case` | `suite.case`（`::` 报 DeprecationWarning） | 新 testcase 别再用 `::` |
+| 安卓变体阈值 | 对角线 ≥6 英寸 = 平板 | ≥6.95 英寸 = 平板 | `patch_android_tablet.py` 改成按实际阈值匹配，两代都能打/还原 |
+| 翻译 ID 摘要 | 只吃 Say；voice-only 块摘要为空 | voice-only 块把 voice 行计入 | 见 [translation_troubleshooting.md](translation_troubleshooting.md) 2.5；给 8.5 游戏生成 tl 优先用游戏自带引擎 |
+
+> 其余差异（SDL3 / GLES3、性能、Live2D、shader GLSL、`blur` 虚拟像素、
+> `config.say_layer` 默认 None、`test` 窗口固定）是运行时与画面行为，
+> 静态检查与翻译管线不依赖；真碰到再按官方 incompatible changes 处理。
+
+## 版本对锁：tl 由哪个引擎生成，就应和目标运行时一致
+
+翻译 ID 是「翻译块的源码摘要」，摘要算法随引擎版本变（上表最后一行）。所以：
+
+1. 项目自带引擎（`游戏根/lib/py3-*/python` + `renpy.py`）→ **优先用它**跑 `translate`，
+   生成的 id 与玩家端运行时天然一致；
+2. 只能借 SDK 时，**SDK 版本与游戏引擎版本对齐**（8.5 项目别用 8.6 SDK 重跑骨架）；
+3. 已经跨版本重跑、译文成批变孤儿 → 先按 [tl_check.md](tl_check.md) 的 `--stale` 与
+   [translation_troubleshooting.md](translation_troubleshooting.md) 2.5 分流，别当“源文改动”整批重译。
 
 ---
 

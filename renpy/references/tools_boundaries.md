@@ -17,8 +17,8 @@
 | 工具 | 边界 | 保守做法 |
 |------|------|----------|
 | `analyze.py` | 纯正则扫 labels/screens/引用，**不执行** Ren'Py 代码：动态生成的 label、init python 里注册的 screen 都会漏 | 当线索而非结论；关键路径用 `label` 子命令交叉验证 |
-| `check_assets.py` | 只比对 `.rpy` 里字面量路径与磁盘文件，`Image("a.png", …)` 之外的构造式路径、运行时拼接路径查不到 | 孤设报告当清理线索，缺失报告优先信（漏报少） |
-| `sdk_common.py` | SDK 探测走「向上查找」，在 monorepo 里可能命中同仓库的另一个 SDK | 发现版本可疑时显式传 `--sdk` 覆盖 |
+| `check_assets.py` | 只比对 `.rpy` 里字面量路径与磁盘文件，`Image("a.png", …)` 之外的构造式路径、运行时拼接路径查不到 | 孤设报告当清理线索，缺失报告优先信（漏报少）。两个例外：8.6 起 `config.image_directories` / `audio_directories` / `special_directory_map` 里的目录也会被引擎搜到，自定义过这些变量的工程先看 config 再判缺失 |
+| `sdk_common.py` | SDK 探测走「向上查找」，在 monorepo 里可能命中同仓库的另一个 SDK（8.5 项目旁边放着 8.6 时尤其要确认实际命中的是哪版） | 发现版本可疑时显式传 `--sdk` 覆盖；翻译骨架必须用与目标游戏同版本的引擎（[sdk_config.md](sdk_config.md) 版本对锁） |
 | `optimize_assets.py` | 缺 pngquant/jpegoptim/ffmpeg 时**逐文件降级为复制**，但如实报告并以退出码 1 表示「一个都没优化成」 | 看结尾的「成功优化 N 个」，别看「处理结束」那行就以为压过了 |
 | `urm_install.py` | URM 安装/卸载/体检。**不下载**（第三方 URL 会漂移，代用户下是替它决定往游戏目录放可执行代码）；安装前门界：引擎 ≥6.99.14 + 非加密 .rpa（不满足直接拒绝）；卸载靠 `.urm_installed.json` 签名精确回滚，**绝不删未签名的文件**（用户手工放的 .rpy 会保留并提示）；URM 是 `.rpa` 而非 `.rpy`，别按 .rpy 方式处理 | 用户自行下载后 `--rpa <路径> --apply`；装上后游戏内按空格验证（quickmenu 齿轮图标）；**解不了画廊**（判据走 `_seen_ever`），开画廊用 unlock_patches.md |
 | `setup_fonts.py` | 生成的配置要跟 `add_fonts.py` 的注入路径配套，两套并存易打架 | 新项目走 `setup_i18n.py --font-mode`，老项目已注入字体就别再跑 detect/config |

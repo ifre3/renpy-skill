@@ -12,7 +12,8 @@
 | `add_performance_panel.py` | 可调节性能面板，`--remove` 移除 |
 | `remove_translated.py` | 移除文件名 `_translated` 重复后缀 |
 | `urm_install.py` | URM 安装/卸载/体检（不代下载，`--apply` 才落盘） |
-| `patch_android_tablet.py`(.bat) | 安卓平板适配补丁（须拷入 SDK 内运行） |
+| `patch_android_tablet.py`(.bat) | 安卓平板适配补丁（须拷入 SDK 内运行；按实际阈值匹配，兼容 8.5 的 6 英寸与 8.6 的 6.95 英寸） |
 
-本组无自动化测试，安全网是「默认试运行 + `--apply` 落盘 + 首次 `.bak`」；
+`patch_android_tablet.py` / `urm_install.py` 有契约测试（`tests/test_sdk_compat.py`、
+`tests/test_urm_install.py`）；其余脚本的安全网是「默认试运行 + `--apply` 落盘 + 首次 `.bak`」，
 改动后请按 [../README.md](../README.md) 的**试运行 / 落盘 / 回滚三连**验证。

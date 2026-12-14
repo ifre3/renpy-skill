@@ -21,13 +21,13 @@ metadata:
 | 你说 | 它做 |
 |------|------|
 | 检查代码有没有问题 | `cli.lint` 语法检查 |
-| 项目体检 / 闪退 / 缺句 / 名字是英文 | `renpy-tools-cli.py all <项目> -l schinese`（20 项只读检查，退出码 1 = 查出问题而非崩溃）。加 `--json` 出机器可读汇总（`summary`/`counts`/`next_actions`，正文落 `.cache/audit/`）。详解见 [scripts/README.md](scripts/README.md) |
+| 项目体检 / 闪退 / 缺句 / 名字是英文 | `renpy-tools-cli.py all <项目> -l schinese`（全部只读检查，退出码 1 = 查出问题而非崩溃）。加 `--json` 出机器可读汇总（`summary`/`counts`/`next_actions`，正文落 `.cache/audit/`）。详解见 [scripts/README.md](scripts/README.md) |
 | 多语言链路 / 语言切换通不通 | `langcheck`（check_i18n 只读测试） |
 | 字体接没接对 / 切语言会不会方块 | `fontcheck`（check_fonts 只读测试） |
 | tl 翻译文件质检 / 译文插入变量导致崩溃 | `tlcheck`（`checks/tl_check.py`，三级报告 + `--fix`；`--stale` 查源文改动后的孤儿块；`--score` 出 MQM 质量记分卡；**分级细则唯一完整出处** = [references/tl_check.md](references/tl_check.md)） |
 | 打包 Windows / APK / Web | `scripts/sdk/cli.py` 的 Python 方法（`distribute` / `android_build` / `web_build`）——**不是** `renpy-tools-cli.py` 子命令 |
 | 分析项目结构 / 有多少 label | `renpy-tools-cli.py analyze <项目>`（通用结构报告：labels/screens/图片/悬空引用，只读） |
-| 给沙盒游戏加线性模式 / 自动串剧情 | 先 `linear analyze` 判路线：**有自带入口就直接用，不改**（不叠 `linear add`；原链有问题跑 `linear lint` 最小修复）；无机制才改造，纯沙盒才 `linear add`。交付前用 `linear lint <项目> --table --txt 线性模式事件排列.txt` 导出人读清单（落游戏根，不写进 `game/`）。范式见 [references/sandbox_linear_design.md](references/sandbox_linear_design.md) 三·六 |
+| 给沙盒游戏加线性模式 / 自动串剧情 | 先 `linear analyze` 判路线：**有自带入口就直接用，不改**（不叠 `linear add`；原链有问题跑 `linear lint` 最小修复）；无机制才改造，纯沙盒才 `linear add`。交付前用 `linear lint <项目> --table --txt 线性模式事件排列.txt` 导出人读清单（落游戏根，不写进 `game/`）。事件 txt 之后的顺序分析 / 单人·后宫选项位 / 校验回归步骤见 [references/sandbox_linear_design.md](references/sandbox_linear_design.md) 七 |
 | 添加中文翻译 / 导出翻译 | `scripts/sdk/cli.py` 的 Python 方法（`translate` / `extract_strings` / `merge_strings`）——**不是** `renpy-tools-cli.py` 子命令 |
 | 写剧情 / 加画廊 / 养成数值 / 设置项 | AI 直接写 .rpy；陷阱见 [references/snippets.md](references/snippets.md)，画廊/数值见 [references/gallery_and_stats.md](references/gallery_and_stats.md) |
 | 从零做一个游戏 | [references/game_creation_workflow.md](references/game_creation_workflow.md)（立项确认 → 骨架 → 剧本落盘 → 占位资产 → 逐章验证 → 打包；美术由用户出，skill 只管占位与接入） |
@@ -39,7 +39,7 @@ metadata:
 | 专名该翻没翻 / 人名被译中文 / 正文改了 UI 没改 | `termlock`（读 `.cache/term_lock.json`，报 LEAK/DRIFT/MIXED）；汉化粒度先问用户，见 [translation_workflow.md](references/translation_workflow.md) §2.5 |
 | 汉化这个游戏 | [references/translation_workflow.md](references/translation_workflow.md)（**术语表定稿前必须停下征求用户**；`make_glossary.py` 出草稿，AI 定稿后 `--finalize`）。收尾必跑 `tlcoverage`：`untranslated`/`all` 全绿 ≠ 全覆盖 |
 | 过场字幕/标题/按钮的字翻不了、脚本里搜不到 | `renpy-tools-cli.py imagetext scan <项目>` 解包检测带烧录文字的图 → AI 看联系表判定 → `scaffold` 出骨架 → `apply --apply` 写入 tl 目录。字烧录在图片像素里，`translate` 碰不到；GUI 只在人要兜底时用。判据/边界见 [references/image_text_translation.md](references/image_text_translation.md) |
-| 翻译腔重 / 润色 / 评估质量 / 无人值守润全篇 | 先**校对**（`direct_polish.py`，0 token）再**润色**（只做一轮 + 账本防重润 + 抽检，评分 `tlaudit`）；见 [references/translation_polish.md](references/translation_polish.md) |
+| 翻译腔重 / 润色 / 评估质量 / 无人值守润全篇 | 先**校对**（`direct_polish.py`，0 token）再**润色**（只做一轮 + 账本防重润 + 抽检，评分 `tlaudit`）。长跑**每 2 批重读一次本批提示词**（§10 复位节拍，防同会话漂移）；见 [references/translation_polish.md](references/translation_polish.md) |
 | 没有 tl 目录却是中文 / 弹窗推网站 / 想拆引流 | `renpy-tools-cli.py payloadscan <项目>`（只读）。**拆除前必读** [references/replace_text_hook.md](references/replace_text_hook.md) 第 4 节：**只删引流，必须保留** `config.replace_text` 及其依赖（删错 = 汉化全没） |
 | 中文显示不出来 / 切不到中文 | 按序：① `langbtn --apply` 修语言按钮写死 ② `lang` 设默认语言 ③ `fonts` 注入字体 ④ 仍无切换入口则 `setup_i18n` 生成。勿重复造轮子 |
 | 崩溃 / traceback | 没有脚本——直接给 AI 判读，比正则准；系统性排查见 [references/debugging.md](references/debugging.md) |
@@ -56,13 +56,14 @@ metadata:
 | 中文显示不出来 | 已有语言切换入口？ | 有 → 只 `langbtn` / `fonts` 补漏 | 无 → ① `langbtn --apply` ② `lang` ③ `fonts` ④ `setup_i18n`，**按序，勿跳步重造** |
 | 崩溃 / traceback | —— | 直接给 AI 判读（比正则准），系统性排查走 [debugging.md](references/debugging.md) | —— |
 
-> **请求模糊时**（拿不准用户在问哪一类）：先跑 `renpy-tools-cli.py all <项目> -l schinese`——20 项全只读，会自己列明跳过哪些项并提示先补什么。先让它吐依据，比先猜快。
+> **请求模糊时**（拿不准用户在问哪一类）：先跑 `renpy-tools-cli.py all <项目> -l schinese`——全部只读检查，会自己列明跳过哪些项并提示先补什么。先让它吐依据，比先猜快。
 
 ## 注意事项
 
 | 场景 | 说明 |
 |------|------|
-| **工具回归测试** | 改完 `scripts/` 必跑：`cd scripts/tests && python -m unittest discover`（纯标准库；用例数唯一出处 = [scripts/README.md](scripts/README.md)「回归测试」节）。用例数/目录树/子命令数有测试在守 |
+| **工具回归测试** | 改完 `scripts/` 必跑：`cd scripts/tests && python -m unittest discover`（纯标准库）。脚本清单用 `python renpy-tools-cli.py docs --write` 重生成（`tests/test_repo_consistency.py` 比对；数量看 `docs`，不写进文档） |
+| **踩到坑就记一条** | 工具判错/漏判、文档与实际不符、命令要绕 → `feedback add`（一条命令，JSONL 入库随包分发）。**接手任务前先 `feedback list --tail 5`**；同类 ≥2 条才动判定口径。格式与判据：[feedback/README.md](feedback/README.md) |
 | **跨会话长流程** | 汉化/润色/创作均按第 0 节账本契约续跑：读账本 → 零 token 复查 → 从 `next` 继续；用户门决定落 `decisions`，同一项目不重问 |
 | **写入类工具安全网** | 首次写入自动 `.bak`（fail-closed，备份失败即停止）+ 原子替换；多数默认试运行，`--apply` 才落盘 |
 | **过程文件落盘** | 按项目归集到 `<游戏根>/.cache/<yyyymmdd>_<任务>/`（账本/audit/trace 已在此，载荷走 `.renpy-skill-tmp/`）。**不进 `game/`**（lint 会扫、distribute 会打包、中文名报 note），不散在游戏根；交付物才留游戏根。skill 目录不回收项目过程文件 |
@@ -70,8 +71,9 @@ metadata:
 | **跨平台** | `scripts/` 下 9 个分组目录全 ASCII（macOS NFD 归一化会让中文路径 import 失效），darwin 可直接用 |
 | SDK 路径 | 自动检测（`sdk_common.py`）：`--sdk` → `$RENPY_SDK` → 向上查找 → `_KNOWN_SDK_PATHS`（本机路径只在此一处维护）。仅 `lint` 需要 SDK；其余免 SDK 可用 |
 | **SDK 缺失时给用户判断** | 先说明当前任务是否真需 SDK（结构分析/资源检查/tl_check/字体/多语言/体检都不需要，照常执行）；确需 lint/编译/打包时让用户二选一：①下载 SDK ②跳过该步。**不要静默自动下载，也不要静默跳过** |
-| 游戏内测试 | 没有脚本——Ren'Py testcase 语法（`run`/`click`/`advance until screen`/`assert eval`）AI 直接写进 .rpy，用 `renpy.py 项目 test` 执行 |
-| **反编译 `.rpyc`** | 首选仓库外的 `renpy-script-decompile` 技能（纯 Python、不下载任何东西）；内置 `scripts/unrpyc.py` **只是兜底**，它会下载并执行第三方代码，别默认走它。工具选型与版本坑见 [references/player_tools.md](references/player_tools.md) |
+| 游戏内测试 | 没有脚本——Ren'Py testcase 语法（`run`/`click`/`advance until screen`/`assert eval`）AI 直接写进 .rpy，用 `renpy.py 项目 test` 执行。8.6 起跑完即退出（想留在游戏里加 `--persist`），过滤器层级改用 `.` |
+| **SDK 8.6 行为差异** | `--compile`（全局参数）会把无同名 `.rpy` 的 `.rpyc` 改名 `.bak`——rpyc-only 游戏别跑 `compile`/`--compile`（`cli.compile` 已默认拒绝，确需传 `keep_orphan_rpyc=True`）；`--version` 只打印版本号；`test` 跑完即退（`--persist`）；**生成 tl 用目标引擎同版本**（摘要算法随版本变，8.5 项目用 8.6 重跑会让 voice-only 块变孤儿）。细节：[sdk_config.md](references/sdk_config.md) |
+| **反编译 `.rpyc`** | 首选仓库外的 `renpy-script-decompile` 技能（纯 Python、不下载任何东西）；内置 `scripts/unrpyc.py` **只是兜底**，它会下载并执行第三方代码，别默认走它。8.6 产出的 rpyc 未实测（实验性）。工具选型与版本坑见 [references/player_tools.md](references/player_tools.md) |
 | 导出 JSON | 已删 `export.py`——官方 `translate` 命令够用 |
 
 ## 参考知识（按场景索引）
@@ -87,7 +89,7 @@ metadata:
 - [advanced_tools.md](references/advanced_tools.md) — 字体修改 4 法 + 语言联动
 - [game_creation_workflow.md](references/game_creation_workflow.md) — 从零创作主线
 - [text2script_workflow.md](references/text2script_workflow.md) — 剧本 → .rpy 规范（动工前先拆分剧本、逐批与用户确认细节）
-- [sandbox_linear_design.md](references/sandbox_linear_design.md) — 沙盒/线性架构范式（自带入口铁律、双模式设计、导航层接管、call 链边界、lint 证伪/trace 实证；来源见 community_playbook）
+- [sandbox_linear_design.md](references/sandbox_linear_design.md) — 沙盒/线性架构范式（自带入口铁律、双模式设计、导航层接管、call 链边界、lint 证伪/trace 实证、txt 之后顺序分析与单人/后宫选项位；来源见 community_playbook）
 
 **汉化**（`translation_*` 家族命名一致）：
 
@@ -130,3 +132,12 @@ metadata:
 > 视觉类失败速查（`font_replacement_map` 裸串 / `config.language` 锁死 / outline 不联动 / 字号偏小 / 行距粘连 / 分辨率不缩放）：根因与修复数值唯一出处 = [renpy_gotchas.md](references/renpy_gotchas.md) + [typography.md](references/typography.md)，此处不复制正文。
 
 > 入口约定（测试在守，见 `test_conventions.py`）：主表 = 触发 + 命令 + 链接，论据下沉 references；不放代码块；description 覆盖意图类别；收录判据：模型能闭眼写对 → 不收录。**不卡字节数**（体积会随功能增长），改守结构——主表行数 ≤ 26、description ≤ 220 字符。
+
+### 踩到坑 → 记一条（别只在脑子里纠错）
+
+本 skill 的读者是 AI，下一次会话不会记得这次踩过什么。遇到「照工具/文档做了但结果不一样」就用一条命令落盘：`python scripts/renpy-tools-cli.py feedback add --kind <类型> --tool <子命令或脚本名> --symptom "输入特征→错误结果" --evidence "怎么发现的" --fix "怎么绕过去"`。
+
+- `misjudge` 判错 / `miss` 漏判 / `doc-drift` 文档与实际不符 / `false-step` 命令要绕 / `gotcha` 新陷阱。具体判据与反例：[feedback/README.md](feedback/README.md)
+- **只写模式不写项目**：禁本机路径、游戏名、原文、邮箱（写完就被拒收，`--dry-run` 可先知）
+- 接手长任务前先 `feedback list --tail 5`；`feedback stats` 看高频 — 同类 ≥2 条才是系统性问题，单条只当线索
+- 不写：一次性项目数据、已写在 references 里的常识、对具体译文的意见（那些走术语表与人工裁决）
