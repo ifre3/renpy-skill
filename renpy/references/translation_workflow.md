@@ -243,7 +243,7 @@ python renpy-tools-cli.py tlcoverage <项目> -l schinese   # 源脚本↔tl 文
 3. `ui` + `func`：`Day [totaldays]` 这种 HUD 往往 50+ 文件各一处，全在 screen 里硬编码且缺 `_()`，tl 里 0 命中
 4. `ui` 的「init python 数据长文」：角色资料页、图鉴说明常写成字典在 screen 里循环渲染，任何 tl 检查都看不见
 5. 过场独白（`centered` 段）属 say 系，正常会进 tl；抽查若干条确认有中文即可，不必逐条
-6. 图片烤字只能目验：进游戏看主菜单、按钮、CG 内嵌字幕
+6. 图片烤字只能目验：进游戏看主菜单、按钮、CG 内嵌字幕；**默认只记录不替换**，是否处理按 [image_text_translation.md](image_text_translation.md) 〇 的授权门走
 
 **给 screen 补 `_()` 有两个坑**：`text _("...")` 只对纯字面量有效，插值串（`"Day [totaldays]"`）要写成 `text _("Day [totaldays]")` 后**再补对应 strings 条目**，否则退化成 key 原样显示；`init python` 里写 `_()` 是在语言设定**之前**求值，等于没翻，必须在渲染处（screen 表达式）套 `_()`。
 
@@ -259,7 +259,7 @@ game/tl/schinese/videos/op.webm           # 覆盖同名视频（须 webm/VP9）
 game/tl/schinese/fonts/MiSans-Regular.ttf
 ```
 
-- **图片烤字 / 图片 UI**：PS（或 AI 去字）抹掉原文后导出同名 png 放入对应路径，比 OCR 回贴图轻得多，优先用这条
+- **图片烤字 / 图片 UI**：**不在默认汉化范围，默认不做**。用户明确要求时，先按 [image_text_translation.md](image_text_translation.md) 〇 只读盘点（多少帧 / 哪些场景）并拿到明确同意，再替换；PS 或去字脚本抹掉原文后导出同名 png 放 `tl/<lang>/images/`，不改原图
 - **视频内嵌字幕**：重压导出后转 webm（Ren'Py 只认 webm）；格式不对会静默不播
 - **合成字体（保持原游戏字体风格）**：FontCreator 打开原英文字体 + 中文字体，把 CJK 字形按相同码点选择性粘贴进原字体，字形转换器调粗细，导出后**原名**放 `tl/schinese/fonts/`。常规字体注入用 `scripts/setup/setup_fonts.py` 即可，不必合成
 - 语言切换按钮 / 默认语言：`scripts/setup/fix_lang_button.py` + `switch_default_language.py`（三件套排查顺序见 SKILL.md 注意事项）

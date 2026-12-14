@@ -98,7 +98,7 @@ TOOL_DESC = {
     "analyze": "项目结构分析（labels/screens/图片/悬空引用，只读）",
     "polish": "润色批次规划：场景感知切批 + 提示词 + 账本（写到 -o，不碰 tl）",
     "tlaudit": "译文人工抽样评分：分层抽样 + 评分单 + MQM 汇总（只读）",
-    "imagetext": "图片烧录文字汉化：scan 检测 / scaffold 骨架 / apply 出图（默认试运行，--apply 落盘）",
+    "imagetext": "图片烧录文字：scan 只读盘点 / scaffold 骨架 / apply 出图（替换需用户授权，--apply 落盘）",
 }
 
 #: all 的执行顺序（分组只影响 `list` 的展示与 all 的先后，不影响正确性）
