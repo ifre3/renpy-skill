@@ -118,6 +118,7 @@
 | `allowlist.py` | 免检白名单的单一出处：探测、解析、命中判断。 | — |
 | `backup.py` | backup.py — Ren'Py 工具集共享备份模块 | — |
 | `base_checker.py` | 检查器契约层：把"有哪些检查器、各自吃什么、只读吗"从门面手写表搬进脚本自己。 | — |
+| `dialogue_tab.py` | dialogue.tab 交叉验证：用官方对白清单当权威口径，检查 tl 里有没有缺块。 | — |
 | `doc_index.py` | 脚本清单与数量统计的单一生成器（读者只有 AI，所以不手写目录树）。 | — |
 | `feedback.py` | 使用反馈的单一落地：写一条、汇总、体检。 | — |
 | `generic_terms.py` | 中文变体发现用的两张词表：英文泛称 + 汉语高频非人名词。 | — |
@@ -140,6 +141,7 @@
 | `test_config_loaders.py` | 外置配置加载器的回归（2026-10-05 新增，零测试覆盖的两个 loader）。（测试） | — |
 | `test_conventions.py` | 入口与仓库卫生契约（2026-11-23 补，落地 README 维护约定 #4 / #6 / #9）。（测试） | — |
 | `test_crash_risks.py` | check_crash_risks 检测器行为回归（此前 26KB 的最大检查器零测试覆盖）。（测试） | — |
+| `test_dialogue_tab.py` | dialogue.tab 交叉验证回归：官方对白清单 vs tl 块 id。（测试） | — |
 | `test_direct_polish.py` | direct_polish 安全规则回归：只改 text 段、结构段原样保留。（测试） | — |
 | `test_feedback.py` | feedback 通道回归：格式契约、隐私拦截、坏行可见、聚合口径。（测试） | — |
 | `test_fmtlint.py` | fmtlint（`checks/lint_rpy.py`）回归：钉住 2026-10-11 归位时修掉的三处误报。（测试） | — |

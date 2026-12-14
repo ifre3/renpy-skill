@@ -71,6 +71,35 @@ cli.extract_strings("项目路径", "chinese", "out.json")        # 导出字符
 cli.merge_strings("项目路径", "chinese", "translations.json") # 合并回项目
 ```
 
+### 官方命令直用（本 skill 未包装，按需直接写命令行）
+
+这几条不需要包装：一条命令、参数少、失败信息自己会说话。
+
+```bash
+# 导出全部对白清单 → <项目根>/dialogue.tab
+# 列：Identifier / Character / Dialogue / Filename / Line Number / Ren'Py Script
+# Identifier 就是 translate 块 id，与 game/tl/<lang>/*.rpy 的块头同源
+renpy.py <项目> dialogue schinese
+renpy.py <项目> dialogue schinese --strings     # 连 UI 字符串一起，第一列为空
+renpy.py <项目> dialogue schinese --text        # 纯文本 dialogue.txt
+
+# 把旧 .rpyc 备份进 old-game/ —— 改脚本或升级引擎前必跑（见下节）
+renpy.py launcher update_old_game <项目>
+
+# 跑 test / 自动化时隔离存档目录，不污染用户的 saves/
+renpy.py <项目> test --savedir "%TEMP%/renpy-saves-test"
+
+# 直接跳到某个 label 验证，不用从头点
+renpy.py <项目> --warp <label>
+
+# 给 call 补 from 子句（就地改 .rpy，官方无试运行，先自己备份）
+renpy.py <项目> add_from
+```
+
+`dialogue.tab` 已接进 `untranslated`：项目根有它时自动报「清单里有、tl 里连块都没有」
+的缺口（`--dialogue-tab` 指定路径，`--no-tab` 关闭）。只报告不判红——tab 反映生成
+那一刻的脚本，源文改过会误报。
+
 ---
 
 ## 命令行入口
@@ -104,6 +133,26 @@ python cli.py "D:/my_game" translate chinese   # 翻译需要语言参数（extr
 > 其余差异（SDL3 / GLES3、性能、Live2D、shader GLSL、`blur` 虚拟像素、
 > `config.say_layer` 默认 None、`test` 窗口固定）是运行时与画面行为，
 > 静态检查与翻译管线不依赖；真碰到再按官方 incompatible changes 处理。
+
+## 存档兼容：`old-game/` 与 `update_old_game`
+
+官方文档（`doc/build.html` 的 *The Old-game Directory*）讲得很直白：`.rpyc` 里存着
+**每行对白、每个场景的唯一 ID，存档靠这些 ID 认位置**。改过 `.rpy` 或用新 SDK 重编译后
+ID 会变，旧存档就找不到位置——玩家侧表现为读档报错或剧情错位，开发者侧往往无感，
+这正是它危险的地方。
+
+维护方式：**改源脚本前 / 每次发布前**跑一次
+
+```bash
+renpy.py launcher update_old_game <项目>
+```
+
+它把当前 `.rpyc` 备份进 `old-game/`；`old-game/` 会被 `build.classify` 打进发布包
+（`launcher/game/00build.rpy` 里 `("old-game/", None)`），引擎据此保住旧 ID。
+
+- 分批发布（Patreon / EA）、多人协作改同一批 `.rpy` 的项目，每版都要跑。
+- `old-game/` 只增不减，别手删——删了等于把旧存档的兼容路径一起删掉。
+- 与汉化不冲突：汉化只动 `game/tl/`，不改源 `.rpyc` 的 ID；改的是源脚本才必须跑。
 
 ## 版本对锁：tl 由哪个引擎生成，就应和目标运行时一致
 

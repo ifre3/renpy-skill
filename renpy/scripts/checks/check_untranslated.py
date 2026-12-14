@@ -22,6 +22,11 @@
     python check_untranslated.py <tl目录路径>
     python check_untranslated.py <tl目录路径> --csv report.csv
     python check_untranslated.py <tl目录路径> --csv report.csv --all
+
+对白清单交叉验证（只读、不计入退出码）:
+    项目里有 `dialogue.tab`（`renpy.py <项目> dialogue <lang>` 生成）时自动启用，
+    报告「清单里有这句、tl 里连块都没有」的缺口——本工具的逐块扫描看不见这一类。
+    --dialogue-tab PATH 指定文件；--no-tab 关闭。
 """
 
 import argparse
@@ -36,6 +41,12 @@ if _SHARED_DIR not in sys.path:
 
 from rpy_syntax import iter_translation_pairs  # noqa: E402
 from base_checker import TL_DIR, BaseChecker, CheckContext  # noqa: E402
+from dialogue_tab import (  # noqa: E402
+    collect_block_ids,
+    default_tab_path,
+    load_tab,
+    summarize as summarize_tab,
+)
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -303,6 +314,28 @@ def export_csv(all_rpy, tl_dir, out_path, strict):
     return len(report)
 
 
+def print_tab_crosscheck(tl_dir, tab_path=None, limit=15):
+    """对白清单交叉验证（只读、不计入退出码）。返回缺块条数。
+
+    tab 不存在、不可读或为空时静默跳过——这是可选维度，缺 tab 不该让任何
+    项目变红；tab 过期会误报，所以结论只当线索（判据见 shared/dialogue_tab.py 模块头）。
+    """
+    if tab_path is None:
+        tab_path = default_tab_path(tl_dir)
+    if not tab_path:
+        return 0
+    try:
+        entries = load_tab(tab_path)
+    except OSError:
+        return 0
+    if not entries:
+        return 0
+    text, missing = summarize_tab(entries, collect_block_ids(tl_dir), limit=limit)
+    print()
+    print(text)
+    return missing
+
+
 class UntranslatedChecker(BaseChecker):
     """未翻译检测器（tl 侧样板）。只读：不加 --csv 时只打印，不写任何文件。
 
@@ -323,6 +356,7 @@ class UntranslatedChecker(BaseChecker):
         strict = True
         print(f"Scanning {len(all_rpy)} .rpy files...\n")
         issue_count = print_report(all_rpy, str(ctx.tl_dir), strict)
+        print_tab_crosscheck(str(ctx.tl_dir))
         return 1 if issue_count else 0
 
 
@@ -339,6 +373,7 @@ Examples:
   python check_untranslated.py "game/tl/schinese"
   python check_untranslated.py "game/tl/schinese" --csv report.csv
   python check_untranslated.py "game/tl/schinese" --csv report.csv --all
+  python check_untranslated.py "game/tl/schinese" --dialogue-tab "dialogue.tab"
 """,
     )
     ap.add_argument("tl_dir", help="TL directory path (e.g. game/tl/schinese)")
@@ -358,6 +393,18 @@ Examples:
         "-l", "--language", default=None,
         help="语言代码（从 tl_dir 路径已可确定，仅兼容统一 CLI 透传）",
     )
+    ap.add_argument(
+        "--dialogue-tab",
+        dest="dialogue_tab",
+        default=None,
+        help="dialogue.tab 路径（默认取 <项目根>/dialogue.tab；用于交叉验证缺块）",
+    )
+    ap.add_argument(
+        "--no-tab",
+        dest="no_tab",
+        action="store_true",
+        help="关闭 dialogue.tab 交叉验证（默认检测到就报告）",
+    )
     args = ap.parse_args()
 
     tl_dir = args.tl_dir
@@ -374,6 +421,11 @@ Examples:
         issue_count = export_csv(all_rpy, tl_dir, args.csv_path, strict)
     else:
         issue_count = print_report(all_rpy, tl_dir, strict)
+
+    # 交叉验证只报告不判红：tab 可能过期（见 shared/dialogue_tab.py 边界）。
+    if not args.no_tab:
+        print_tab_crosscheck(tl_dir, args.dialogue_tab)
+
     return 1 if issue_count else 0
 
 
