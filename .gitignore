@@ -30,6 +30,8 @@ tmp/
 .ruff_cache/
 .tmp/
 out/
+.box-agent/
+.box-agent-scratch/
 
 # unittest 落盘日志（过程文件区约定，见 README 维护约定第 6 条）
 ut.log

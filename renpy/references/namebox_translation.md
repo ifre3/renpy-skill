@@ -170,4 +170,4 @@ python translate/sync_namebox_translation.py --project <项目> \
 - [translation_workflow.md](translation_workflow.md) — 术语表取证与定稿流程
 - [renpy_gotchas.md](renpy_gotchas.md) — 字体静默回退等引擎行为陷阱
 - `scripts/shared/namebox.py` — 识别 / 查找 / 生成条目的唯一实现
-- `scripts/tests/test_namebox_shared.py` — 28 用例锁住上述语义
+- `scripts/tests/test_namebox_shared.py` — 用例锁住上述语义

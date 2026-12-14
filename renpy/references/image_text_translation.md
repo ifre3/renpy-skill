@@ -104,9 +104,11 @@ python image_text.py gui <GAME>              # 启动本地静态服务并打开
 
 ## 七、入库约定提醒（维护者）
 
-新增 `image_text.py` 走的是「写入/修补类」路径（非检查器，无 CHECKER 契约）：
-- 挂 `scripts/README.md` 目录树 + `translate/README.md` 分组说明；
-- 在 `shared/tool_registry.py` 的 `TOOL_SCRIPTS` / `TOOL_DESC` 注册门面子命令；
-- SKILL.md 主表加一行 + description 覆盖意图类别；
-- CHANGELOG 一行；
-- 改完跑 `cd scripts/tests && python -m unittest discover` + `python package.py --check`。
+新增脚本只需两步，不存在「五处登记」：
+
+- 检查器 → 模块顶层声明 `CHECKER`（`name`/`summary`/`takes`/`requires_tl`），门面自动派生；
+  需上 CLI 的写入类工具 → 在 `shared/tool_registry.py` 加一行路径；
+- `python scripts/renpy-tools-cli.py docs --write` 重生成 `scripts/INDEX.md`，
+  然后 `cd scripts/tests && python -m unittest discover` + `python package.py --check`。
+
+SKILL.md 主表只在新增「意图类别」时加行（不是新增工具就加）。

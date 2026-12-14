@@ -14,6 +14,11 @@
 4. **根目录卫生**——分发白名单（package.py INCLUDE_DIRS）之外的根目录必须
    进 .gitignore（本机留档/过程区声明）；根「文件」同理，要么 tracked 白名单
    要么 .gitignore 文件模式。只强制「声明或移走」，不删任何文件。
+5. **文档不得写死计数**（2026-12-12 改）——「N 用例 / N 个子命令 / N 项检查 /
+   N 个分场景参考」一律禁止。这些数字每批都在变，抄进文档就多一个漂移点；
+   历史上真漂过多次（217→280、911→912、test_term_lock 9→10）。要看数字：
+   `python renpy-tools-cli.py docs`（现算，不抄）；脚本清单同理改为生成
+   （`scripts/INDEX.md`）。
 
 运行::
 
@@ -81,7 +86,7 @@ class TestSkillEntryBudget(unittest.TestCase):
             f"SKILL.md 主表 {data_rows} 行，超上限 {MAX_MAIN_TABLE_ROWS}。"
             f"主表每行 = 一条意图路由；新意图优先合并进既有行，论据下沉 "
             f"references（维护约定 #9）。确需扩表，改 MAX_MAIN_TABLE_ROWS "
-            f"并在 CHANGELOG 记一行理由。",
+            f"并在 docs/ 维护记录或根 README 约定里记理由。",
         )
 
     def test_description_length_limit(self):
@@ -93,7 +98,7 @@ class TestSkillEntryBudget(unittest.TestCase):
             n, MAX_DESCRIPTION_CHARS,
             f"SKILL.md description {n} 字符，超上限 {MAX_DESCRIPTION_CHARS}。"
             f"description 只需覆盖意图类别，症状关键词交给主表行；"
-            f"确需扩写，改 MAX_DESCRIPTION_CHARS 并在 CHANGELOG 记理由。",
+            f"确需扩写，改 MAX_DESCRIPTION_CHARS 并在 docs/ 维护记录里记理由。",
         )
 
     def test_skill_md_has_no_code_fences(self):
@@ -144,7 +149,6 @@ class TestRootHygiene(unittest.TestCase):
     # 以「未声明」状态在根目录躺了数周——分发端白名单保证不了工作端的声明纪律。
     ROOT_FILE_WHITELIST = {
         "README.md", "LICENSE", ".gitignore", "package.py",
-        "CHANGELOG.md",     # 本机维护台账（已在 .gitignore，双保险）
         ".gitattributes",   # git 换行声明，tracked
     }
 
@@ -177,6 +181,71 @@ class TestRootHygiene(unittest.TestCase):
             f"要么加进 ROOT_FILE_WHITELIST（仅限 tracked 的仓库基础设施）"
             f"（维护约定 #6）。",
         )
+
+
+#: 写死计数的形态。数字本身不是错，错在「抄进文档」——它一定会漂。
+_COUNT_PATTERNS = (
+    (r"\d+\s*用例", "用例数"),
+    (r"\d+\s*(?:个\s*)?子命令", "子命令数"),
+    (r"\d+\s*项(?:只读)?检查", "检查项数"),
+    (r"\d+\s*个分场景参考", "references 数"),
+)
+
+_SKIP_DIRS = {"cache", "tmp", "docs", ".zcode", ".cache", "__pycache__",
+             ".workbuddy", ".git"}
+_SKIP_FILES = {"CHANGELOG.md"}
+
+
+def find_hardcoded_counts(text):
+    """返回 [(行号, 规则名, 命中文本)]。纯函数，便于用合成文本做反证。"""
+    hits = []
+    for lineno, line in enumerate(text.splitlines(), 1):
+        for pat, label in _COUNT_PATTERNS:
+            for m in re.finditer(pat, line):
+                hits.append((lineno, label, m.group(0)))
+    return hits
+
+
+class TestNoHardcodedDocCounts(unittest.TestCase):
+    """文档里不许出现写死的计数：要么现算，要么不写。
+
+    2026-12-12 之前，这些数字由 `test_repo_consistency` + `test_count.py`
+    逐处比对（"文档写的 == 代码数的"）——那套机制能防漂，但代价是每改一次
+    测试就要在两三份文档里找数字。而 AI 根本不需要那些数字：要知道几个就用
+    `python renpy-tools-cli.py docs`（现算，不抄）。所以改成「禁写」：
+    只留一条规则，没有同步工作。
+    """
+
+    def _iter_md(self):
+        for root, dirs, files in os.walk(_REPO_ROOT):
+            dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
+            for name in sorted(files):
+                if name.endswith(".md") and name not in _SKIP_FILES:
+                    yield os.path.join(root, name)
+
+    def test_no_counts_in_docs(self):
+        offenders = []
+        for path in self._iter_md():
+            rel = os.path.relpath(path, _REPO_ROOT).replace(os.sep, "/")
+            for lineno, label, hit in find_hardcoded_counts(_read(path)):
+                offenders.append(f"{rel}:{lineno} [{label}] {hit!r}")
+        self.assertEqual(
+            offenders, [],
+            "文档里写了会漂的计数（改成现算 `python renpy-tools-cli.py docs`）：\n  "
+            + "\n  ".join(offenders),
+        )
+
+    def test_scanner_flags_synthetic_counts(self):
+        """反证：扫描器必须真会报；否则上面「空 == 空」会假绿。"""
+        text = "\n".join((
+            "当前 937 用例",
+            "统一 CLI（40 个子命令）",
+            "一键体检（20 项只读检查）",
+            "（21 个分场景参考）",
+            "正常句子：按 3 步走，16 行代码",
+        ))
+        labels = {label for _, label, _ in find_hardcoded_counts(text)}
+        self.assertEqual(len(labels), 4, f"应命中 4 类，实为 {labels}")
 
 
 if __name__ == "__main__":

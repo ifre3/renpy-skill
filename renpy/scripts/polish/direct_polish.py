@@ -131,7 +131,7 @@ def _apply_rules(segment, rules):
     def _restore(m):
         return stash[int(m.group(1))]
 
-    cur = re.sub("\x00URL(\d+)\x00", _restore, cur)
+    cur = re.sub(r"\x00URL(\d+)\x00", _restore, cur)
     return cur, hits
 
 

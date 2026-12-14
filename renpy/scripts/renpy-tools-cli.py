@@ -41,6 +41,8 @@ if _SHARED not in sys.path:
 
 import tool_registry as REG  # noqa: E402
 import all_report  # noqa: E402
+import doc_index  # noqa: E402
+import feedback  # noqa: E402
 import state_ledger  # noqa: E402
 
 CHECK_DIR = os.path.join(REG.TOOLS_DIR, "checks")
@@ -50,9 +52,8 @@ TRANSLATE_DIR = os.path.join(REG.TOOLS_DIR, "translate")
 TOOL_SCRIPTS = {n: REG.script_path(n) for n in REG.TOOL_SCRIPTS}
 
 #: 描述文案。检查器走 CHECKER.summary（脚本自报），非检查器走注册表 TOOL_DESC。
-#: 门面多处用到 TOOL_DESC[name]，故这里给检查器也填一份快照——
-#: 取自注册表，源头唯一，不会与脚本漂移。
 TOOL_DESC = {n: REG.summary(n) for n in REG.TOOL_SCRIPTS}
+
 
 #: 无 game/tl/<lang> 就无法工作的工具。all 跑之前统一检查一次，避免用户对着
 #: 5 段一模一样的报错找原因。检查器部分来自各自 CHECKER.requires_tl。
@@ -367,6 +368,8 @@ def main(argv=None):
         print("\n批量: python renpy-tools-cli.py all <项目目录> -l <语言>")
         print("机器可读: 上面这条加 --json（一份汇总 + 每项日志落 <项目>/.cache/audit/）")
         print("长流程账本: python renpy-tools-cli.py state show <项目> [--json]")
+        print("清单与数量: python renpy-tools-cli.py docs [--write] [--json]")
+        print("踩到坑/发现误报: python renpy-tools-cli.py feedback add --kind K --tool T --symptom S")
         return 0
 
     if cmd == "all":
@@ -375,11 +378,17 @@ def main(argv=None):
     if cmd == "state":
         return state_ledger.main(child_args)
 
+    if cmd == "docs":
+        return doc_index.main(child_args)
+
+    if cmd == "feedback":
+        return feedback.main(child_args)
+
     if cmd in TOOL_SCRIPTS:
         return run_script(cmd, child_args)
 
     print(f"未知命令: {cmd}")
-    print(f"可用: {', '.join(TOOL_SCRIPTS.keys())}, all, list, state")
+    print(f"可用: {', '.join(TOOL_SCRIPTS.keys())}, all, list, state, docs, feedback")
     return 2
 
 

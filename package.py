@@ -53,7 +53,10 @@ FORBIDDEN_SUBSTRINGS = (
 REQUIRED_ENTRIES = (
     "renpy/SKILL.md",
     "renpy/scripts/README.md",
+    "renpy/scripts/INDEX.md",       # 脚本清单（生成物）——丢了这个包里就没有工具名录
     "renpy/scripts/renpy-tools-cli.py",
+    "renpy/feedback/README.md",      # 反馈通道的格式契约——丢了通道就等于不存在
+    "renpy/feedback/feedback.jsonl",
 )
 
 
