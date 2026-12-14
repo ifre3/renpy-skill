@@ -16,7 +16,13 @@ tl 目录名、config.language 用的是 Ren'Py 语言码（如 "japanese"）。
 
 语言码与 Ren'Py 官方清单一致：`game/tl/<码>` 目录名、`config.language`
 取值、SDK 翻译模板生成命令 `renpy.sh translate <码>` 三处同码。
+
+`DEFAULT_LANG` 只是「项目里连 tl 目录都没有」时的兜底显示值，**不再是**各
+`-l/--lang` 的静默默认目标：目标语言优先从 `game/tl/` 现有子目录推断
+（`detect_tl_langs` / `resolve_tl_lang`），多门语言必须显式指定。
 """
+
+from pathlib import Path
 
 DEFAULT_LANG = "schinese"
 
@@ -73,3 +79,62 @@ def resolve_language(value):
         return value
     v = value.strip()
     return LANG_DISPLAY_NAMES.get(v.lower(), v)
+
+
+# ─── tl 目录推断（2026-12-15：去掉 game/tl/schinese 硬编码默认值）─────
+#
+# 过去 `-t/--lang` 的默认值硬编码 "schinese"，日/韩项目要么改源码，要么在
+# `all` 里静默跳过全部翻译侧检查（找不到 tl/schinese 就当「项目没建 tl」）。
+# 现在目标语言从 `game/tl/` 现有子目录推断：唯一才好猜，多门必须显式指定。
+
+
+class TLDirError(RuntimeError):
+    """tl 目标语言无法唯一确定（0 门或多门候选）。调用方转成 CLI 提示。"""
+
+
+def _game_dir(project):
+    """项目根或 game 目录 → game 目录。"""
+    p = Path(project)
+    return p / "game" if (p / "game").is_dir() else p
+
+
+def detect_tl_langs(project):
+    """项目根或 game 目录 → 已存在的 tl/<lang> 语言码（升序）。
+
+    `tl/` 下每个子目录即一门语言（Ren'Py 约定）。忽略隐藏目录与 `None`
+    （`tl/None` 是 Ren'Py 的「源语言」占位目录，不是可翻译目标）。
+    """
+    tl = _game_dir(project) / "tl"
+    if not tl.is_dir():
+        return []
+    return sorted(
+        d.name for d in tl.iterdir()
+        if d.is_dir() and not d.name.startswith(".") and d.name != "None"
+    )
+
+
+def resolve_tl_lang(project, lang=None):
+    """目标语言码：显式给的永远优先；没给才从 tl/ 推断。
+
+    只在「恰好一门语言」时推断成功。0 门（还没建 tl）与多门（多语言项目）
+    都抛 TLDirError——猜错目标语言的代价是整批改错文件，宁可报错让人指定。
+    """
+    if lang:
+        return lang
+    langs = detect_tl_langs(project)
+    if len(langs) == 1:
+        return langs[0]
+    tl = _game_dir(project) / "tl"
+    if not langs:
+        raise TLDirError(
+            f"{tl} 下没有任何语言目录：先跑 scripts/setup/setup_i18n.py 建 tl 骨架，"
+            f"再用 -l/--lang 指定目标语言"
+        )
+    raise TLDirError(
+        f"{tl} 下有多门语言 {langs}：用 -l/--lang 明确指定目标语言（不猜）"
+    )
+
+
+def resolve_tl_dir(project, lang=None):
+    """项目 + 语言码 → `game/tl/<lang>` 路径。不校验存在，交给调用方报错。"""
+    return _game_dir(project) / "tl" / resolve_tl_lang(project, lang)

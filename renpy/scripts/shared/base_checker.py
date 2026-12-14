@@ -40,6 +40,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+from lang_names import DEFAULT_LANG, detect_tl_langs
+
 PROJECT = "project"
 TL_DIR = "tl_dir"
 
@@ -54,13 +56,22 @@ class CheckContext:
 
     project: Path
     tl_dir: Optional[Path] = None
-    lang: str = "schinese"
+    lang: str = DEFAULT_LANG
 
     @classmethod
-    def from_project(cls, project, lang="schinese"):
-        """从项目根或 game 目录反推 tl/<lang> 目录（找不到则为 None）。"""
+    def from_project(cls, project, lang=None):
+        """从项目根或 game 目录反推 tl/<lang> 目录（找不到则为 None）。
+
+        `lang` 不给时从 `game/tl/` 现有子目录推断——只在恰好一门语言时成立
+        （2026-12-15 前这里写死 "schinese"，日/韩单语言项目会被当成「没建 tl」
+        而跳过全部翻译侧检查）。推断不出才退回 `DEFAULT_LANG`，此时
+        `tl_dir=None`，门面照旧跳过并提示先建 tl。
+        """
         project = Path(project)
         game_dir = project / "game" if (project / "game").is_dir() else project
+        if not lang:
+            langs = detect_tl_langs(game_dir)
+            lang = langs[0] if len(langs) == 1 else DEFAULT_LANG
         tl_dir = game_dir / "tl" / lang
         return cls(project=game_dir, tl_dir=tl_dir if tl_dir.is_dir() else None, lang=lang)
 

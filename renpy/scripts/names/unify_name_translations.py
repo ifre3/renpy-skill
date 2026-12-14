@@ -46,6 +46,7 @@ sys.path.insert(
 )
 from backup import atomic_write_text  # type: ignore  # noqa: E402
 from generic_terms import candidate_bucket, is_generic_role  # type: ignore  # noqa: E402
+from lang_names import TLDirError, resolve_tl_dir  # type: ignore  # noqa: E402
 from rpy_syntax import (  # type: ignore  # noqa: E402
     iter_translation_pairs,
     parse_new_line,
@@ -75,7 +76,6 @@ def _read_json(path):
 
 # ─── 默认路径 ───────────────────────────────────────────────
 DEFAULT_GLOSSARY = r"glossary.json"
-DEFAULT_TL_DIR = r"game/tl/schinese"
 DEFAULT_WORK_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_COLLECT_FILE = "name_collection.json"
 DEFAULT_CLASSIFICATION_FILE = "name_classification.json"
@@ -1265,8 +1265,9 @@ Ren'Py 人名翻译统一脚本 — 三步流程: 收集 → 分类 → 统一
     parser.add_argument(
         "--tl-dir",
         "-t",
-        default=os.path.join(DEFAULT_WORK_DIR, "..", DEFAULT_TL_DIR),
-        help="翻译文件目录 (tl/schinese)",
+        default=None,
+        help="翻译文件目录（不传则从当前目录的 game/tl/ 推断唯一语言；"
+        "多门语言必须显式指定）",
     )
     parser.add_argument(
         "--collection",
@@ -1331,8 +1332,15 @@ Ren'Py 人名翻译统一脚本 — 三步流程: 收集 → 分类 → 统一
     args = parser.parse_args()
     args.step = normalize_step(args.step)
 
-    # 规范化路径
-    tl_dir = os.path.abspath(args.tl_dir)
+    # 规范化路径：-t 不给时从当前目录的 game/tl/ 推断（多门语言要求显式指定）
+    if args.tl_dir:
+        tl_dir = os.path.abspath(args.tl_dir)
+    else:
+        try:
+            tl_dir = str(resolve_tl_dir(os.getcwd()))
+        except TLDirError as exc:
+            print(f"错误: {exc}", file=sys.stderr)
+            sys.exit(2)
     glossary_path = os.path.abspath(args.glossary)
     collection_path = os.path.abspath(args.collection)
     classification_path = os.path.abspath(args.classification)

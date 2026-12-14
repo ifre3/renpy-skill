@@ -9,8 +9,10 @@
 import importlib.util
 import os
 import sys
+import tempfile
 import unittest
 from argparse import Namespace
+from pathlib import Path
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _SHARED = os.path.join(os.path.dirname(_HERE), "shared")
@@ -84,6 +86,64 @@ class TestAutotranslateLangOverride(unittest.TestCase):
         cfg = mod.load_config(args)
         self.assertEqual(cfg["source_language"], "English")
         self.assertEqual(cfg["target_language"], "Simplified Chinese")
+
+
+class TestTLDirInference(unittest.TestCase):
+    """tl/ 推断目标语言（2026-12-15 去掉 game/tl/schinese 硬编码默认值）。
+
+    规则：显式给的永远优先；没给时只在「恰好一门语言」推断成功，0 门或多门
+    都报错——猜错目标语言的代价是整批改错文件。
+    """
+
+    def _project(self, langs, with_game_subdir=True):
+        root = Path(tempfile.mkdtemp())
+        game = root / "game" if with_game_subdir else root
+        game.mkdir(parents=True, exist_ok=True)
+        for lang in langs:
+            (game / "tl" / lang).mkdir(parents=True, exist_ok=True)
+        return root, game
+
+    def test_single_lang_inferred(self):
+        root, game = self._project(["japanese"])
+        self.assertEqual(lang_names.detect_tl_langs(root), ["japanese"])
+        # 传项目根或 game 目录都得同一答案
+        self.assertEqual(lang_names.detect_tl_langs(game), ["japanese"])
+        self.assertEqual(lang_names.resolve_tl_lang(root), "japanese")
+
+    def test_explicit_lang_wins(self):
+        """显式语言不受推断约束（也可能是还没建的目标语言）。"""
+        root, _ = self._project(["japanese", "korean"])
+        self.assertEqual(lang_names.resolve_tl_lang(root, "english"), "english")
+
+    def test_multiple_langs_require_explicit(self):
+        root, _ = self._project(["schinese", "japanese"])
+        with self.assertRaises(lang_names.TLDirError):
+            lang_names.resolve_tl_lang(root)
+
+    def test_no_tl_raises(self):
+        root, _ = self._project([])
+        self.assertEqual(lang_names.detect_tl_langs(root), [])
+        with self.assertRaises(lang_names.TLDirError):
+            lang_names.resolve_tl_lang(root)
+
+    def test_none_placeholder_ignored(self):
+        """tl/None 是 Ren'Py 的源语言占位，不是可翻译目标。"""
+        root, _ = self._project(["None", "schinese"])
+        self.assertEqual(lang_names.detect_tl_langs(root), ["schinese"])
+        self.assertEqual(lang_names.resolve_tl_lang(root), "schinese")
+
+    def test_resolve_tl_dir_composes_path(self):
+        root, game = self._project(["korean"])
+        self.assertEqual(lang_names.resolve_tl_dir(root), game / "tl" / "korean")
+
+    def test_checker_context_uses_inference(self):
+        """门面不再默认 schinese：日文单语言项目要指向 tl/japanese。"""
+        import base_checker
+
+        root, game = self._project(["japanese"])
+        ctx = base_checker.CheckContext.from_project(root)
+        self.assertEqual(ctx.lang, "japanese")
+        self.assertEqual(ctx.tl_dir, game / "tl" / "japanese")
 
 
 if __name__ == "__main__":

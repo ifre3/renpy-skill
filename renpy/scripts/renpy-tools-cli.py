@@ -43,6 +43,7 @@ import tool_registry as REG  # noqa: E402
 import all_report  # noqa: E402
 import doc_index  # noqa: E402
 import feedback  # noqa: E402
+import lang_names  # noqa: E402
 import state_ledger  # noqa: E402
 
 CHECK_DIR = os.path.join(REG.TOOLS_DIR, "checks")
@@ -82,6 +83,9 @@ def _split_all_args(child_args):
 
     只做最小识别：第一个既不以 '-' 开头、也不是某个选项取值的 token 视为项目目录。
     无法可靠判断时返回 None，交由调用方跳过需要 tl_dir 的脚本（而不是传错路径）。
+
+    没给 `-l/--lang` 时返回 None 而非默认语言：目标语言接下来从
+    `game/tl/` 现有子目录推断（日/韩项目不再被当成 schinese 而静默跳过）。
     """
     project = None
     rest = list(child_args)
@@ -110,7 +114,7 @@ def _split_all_args(child_args):
         if project is None:
             project = tok
         i += 1
-    lang = DEFAULT_LANG
+    lang = None
     for flag in ("-l", "--language", "--lang"):
         if flag in rest:
             idx = rest.index(flag)
@@ -120,9 +124,19 @@ def _split_all_args(child_args):
 
 
 def _tl_dir_for(project, lang):
-    """项目目录 → tl 语言目录；不存在则返回 None。"""
+    """项目目录 → tl 语言目录；不存在则返回 None。
+
+    `lang` 为空时从 `tl/` 下推断，只在唯一时成立。多门语言返回 None，由
+    `run_all` 提示用 `-l` 指定——不拿 DEFAULT_LANG 硬猜，猜错等于把检查
+    指向另一门语言，而我报的却是「这台机器没问题」。
+    """
     if not project:
         return None
+    if not lang:
+        langs = lang_names.detect_tl_langs(project)
+        if len(langs) != 1:
+            return None
+        lang = langs[0]
     cand = os.path.join(project, "game", "tl", lang)
     return cand if os.path.isdir(cand) else None
 
@@ -246,6 +260,17 @@ def run_all(child_args):
     if as_json:
         quiet = True
     project, lang = _split_all_args(rest)
+    if not lang:
+        # 没显式 -l：从 tl/ 推断唯一语言。多门时不要拿 DEFAULT_LANG 硬猜——
+        # 那会把翻译侧检查悄悄指向 schinese，报告却是「这台机器没问题」。
+        langs = lang_names.detect_tl_langs(project) if project else []
+        if len(langs) == 1:
+            lang = langs[0]
+        else:
+            if project and len(langs) > 1 and not as_json:
+                print(f"[WARN] tl/ 下有多门语言 {langs}：用 -l 指定目标语言，"
+                      f"本次翻译侧检查跳过", file=sys.stderr)
+            lang = DEFAULT_LANG
     tl_dir = _tl_dir_for(project, lang)
     log_dir = None if no_log else _default_log_dir(project)
 

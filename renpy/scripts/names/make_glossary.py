@@ -326,12 +326,14 @@ def load_finalized(path: str) -> list:
 # ── shared/ 公共模块：白名单单一出处（checks/polish 侧同一份实现）──
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
 from allowlist import is_allowed, load_allowlist_set  # type: ignore  # noqa: E402
+from lang_names import detect_tl_langs  # type: ignore  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser(description="术语表草稿生成 v3（确定性取证端）")
     ap.add_argument("path", help="项目根目录 / game 目录 / tl 目录")
-    ap.add_argument("--lang", default="schinese")
+    ap.add_argument("--lang", default=None,
+                    help="目标语言码（不传则从 tl/ 推断唯一语言；多门语言必须指定）")
     ap.add_argument("-o", "--output", default=None,
                     help="草稿 JSON 路径（默认写项目根 .cache/glossary_draft_<项目名>.json，"
                          "不散落项目根；证据另存为 <output>.evidence.jsonl）")
@@ -365,9 +367,20 @@ def main():
         print(f"xlsx: {out_xlsx}（AiNiee 三栏 原文|译文|备注）")
         sys.exit(0)
 
-    tl, game = find_dirs(base, args.lang)
+    # 目标语言：显式 --lang 优先，否则从 tl/ 推断唯一语言（多门/没有都要求显式给）
+    lang = args.lang
+    if not lang:
+        langs = detect_tl_langs(base)
+        if len(langs) != 1:
+            print(f"[错误] 无法从 {args.path} 唯一确定目标语言"
+                  f"（tl/ 下：{'、'.join(langs) if langs else '无'}）："
+                  f"用 --lang 指定", file=sys.stderr)
+            sys.exit(2)
+        lang = langs[0]
+
+    tl, game = find_dirs(base, lang)
     if tl is None:
-        print(f"[错误] 在 {args.path} 下找不到 tl/{args.lang}", file=sys.stderr)
+        print(f"[错误] 在 {args.path} 下找不到 tl/{lang}", file=sys.stderr)
         sys.exit(2)
 
     # ── 免检白名单：刻意保留英文的人名（AfterDark 的 Autumn 类）不是「未翻译」──
