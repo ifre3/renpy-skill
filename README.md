@@ -1,12 +1,95 @@
 # renpy-skill
 
-给 AI Agent 用的 Ren'Py 视觉小说技能包：汉化、检查、打包、解包、攻略，都在同一个入口里。
+A Ren'Py workbench for AI agents: localization, QA, builds, unpacking, walkthroughs — one entry point.
+给 AI Agent 用的 Ren'Py 视觉小说工作台：汉化、质检、打包、解包、攻略，一个入口走完。
 
-Ren'Py 的麻烦不在于难，而在于碎。一个汉化项目跑下来要碰的东西太多了——tl 文件的引号奇偶、译文里混进变量导致一换语言就崩、字体缺字显示成方块、角色名忘了汉化、同一个人物在第三章叫露西第七章叫鲁茜、手上只有 rpa 却没有源码。这些社区里都有答案，只是散在老帖子和别人的踩坑记录里，而且经常互相矛盾。
+[English](#english) · [中文](#中文)
 
-这个仓库把它们收在一起：让 AI 自己判断该走哪条路，也让它知道什么时候该停下来问你。
+## English
 
-## 装（30 秒）
+Most of the work on a Ren'Py project isn't hard, it's fiddly. Over the course of a single localization you'll trip over mismatched quote counts in tl files, translations that break the moment a variable sneaks in, missing glyphs that render as tofu, character names that never got translated, and the same character called two different things in chapter 3 and chapter 7. Then there's the build that ships as nothing but rpa and rpyc. The community has answers to all of it — they're just scattered across old forum threads and half-remembered bug reports, and they contradict each other.
+
+This repository collects them behind one entry point, so the agent can work out which path applies, and knows when to stop and ask.
+
+### Install (30 seconds)
+
+<details>
+<summary><strong>Claude Code</strong></summary>
+
+```bash
+git clone https://github.com/ifre3/renpy-skill
+cp -r renpy-skill/renpy ~/.claude/skills/renpy
+```
+
+</details>
+
+<details>
+<summary><strong>OpenClaw</strong></summary>
+
+Same two steps, with `~/.openclaw/skills/` as the target.
+
+</details>
+
+<details>
+<summary><strong>Codex, or any other agent</strong></summary>
+
+Drop it into that client's skills directory. There are no dependencies; plain Python is enough.
+
+</details>
+
+Once it's in place, say "localize this game into Chinese" in the conversation and it will find its own way in.
+
+### First run
+
+Whatever you're about to do, have it run every check it can first. This step is read-only — nothing is written to your project.
+
+```bash
+python renpy/scripts/renpy-tools-cli.py all <game-dir> -l schinese
+```
+
+Anything it can't run, it tells you why and what to fix first. Exit code 1 means it found problems, not that it crashed. Add `--json` for machine-readable output.
+
+### What it actually handles
+
+This isn't "write me a couple of lines of rpy". These are the cases it genuinely branches on:
+
+- **Localization is not one command.** With `game/tl/` present it takes the normal path. A build with no tl directory that's already in Chinese gets its payload scanned, and only the promo injections stripped — `config.replace_text` stays intact, because deleting it takes the whole translation with it. Builds that are rpa/rpyc only go through strings collection, which yields a template without unpacking anything.
+- **Lint depends on the engine version.** 8.0 and up goes through the SDK. On 7.x the SDK's lint verdict isn't trustworthy, so it validates in place with the interpreter the game ships — and backs up `old-game/` before touching scripts, so existing saves survive.
+- **QA doesn't say "looks fine".** tl files are graded crash / display / advisory; the term lock reports LEAK / DRIFT / MIXED; coverage comparison catches the gaps that "everything translated" quietly misses.
+- **Polishing doesn't re-polish.** One pass per batch, a ledger so nothing gets redone, criteria re-read every two batches on long runs so the session doesn't drift, MQM sampling for the scores.
+- **It finishes the job.** Windows, APK and Web builds; text baked into images is inventoried read-only first, and whether to swap it is your call.
+- **Player side too.** Unpack, edit saves, unlock galleries — gallery state lives in `_seen_ever`, not `_seen_images`, which most tools get wrong — and generate a walkthrough.
+
+### When to reach for it
+
+- You have a visual novel and want to go from extracting text all the way to shipping a build
+- Localization is finished, but the game won't switch to Chinese, or it switches and shows tofu, or the name box is still English
+- One character, two spellings, and you're proofreading until your eyes blur
+- All you have is rpa / rpyc, and you want a translation template without touching the original
+- You want a gallery, stats or settings screen without tripping over layout and fonts
+- You want to unpack someone else's game, edit saves, unlock content, or put together a walkthrough
+
+### When it gets it wrong
+
+If a tool misjudges, the docs don't match reality, or a command needs a detour, record it — the next person will see it:
+
+```bash
+python renpy/scripts/renpy-tools-cli.py feedback add --kind K --tool T --symptom S
+```
+
+### License
+
+MIT
+
+---
+
+## 中文
+
+Ren'Py 的麻烦不在于难，而在于碎。一个汉化项目跑下来要碰的东西太多了——tl 文件的引号奇偶、译文里混进变量导致一换语言就崩、字体缺字显示成方块、角色名忘了汉化、同一个人物在第三章叫露西第七章叫鲁茜、手上只有 rpa 却没有源码。这些社区里都有答案，只是散在老帖子和别人的踩坑记录里，还经常互相矛盾。
+
+这个仓库把它们收在一起：让 AI 自己判断该走哪条路，也知道什么时候该停下来问你。
+
+### 安装（30 秒）
 
 <details>
 <summary><strong>Claude Code</strong></summary>
@@ -34,7 +117,7 @@ cp -r renpy-skill/renpy ~/.claude/skills/renpy
 
 装好之后，在对话里说一句「把这个游戏汉化成中文」，它会自己找入口。
 
-## 先跑一次
+### 先跑一次
 
 不管接下来要做什么，先让它把能检查的都检查一遍。这一步只读，不会动你的项目：
 
@@ -44,28 +127,27 @@ python renpy/scripts/renpy-tools-cli.py all <游戏目录> -l schinese
 
 跑不了的项会说明为什么跳过、接下来该补什么。查出问题时退出码是 1，代表「有问题」，不是「程序炸了」。需要机器可读的结果时加 `--json`。
 
-## 它解决的是这些具体的事
+### 它到底能做到什么程度
 
-- **汉化一个 galgame** —— 提取、翻译、润色、质检、术语统一、字体、打包，一条链走完；术语表定稿前它会停下来问你
-- **汉化完了出问题** —— 切不到中文、切过去满屏方块、名字栏还是英文、同一人物前后译名不一致，各有对应的检查
-- **只有 rpa / rpyc** —— 用 strings 收集法免解包出译文模板，不破坏原包
-- **要发版** —— Windows / APK / Web 打包，lint 放在前面
-- **玩家侧** —— 解包、改存档、解锁画廊、生成攻略
-- **自己在写游戏** —— 画廊、养成数值、设置项、字体排版的现成做法和坑
+不是「帮你写两句 rpy」。下面这些是它真的会分情况处理的：
 
-具体命令和判据没有写在这里，都在 `renpy/SKILL.md`（触发词怎么映射到动作、什么条件该换路）和 `renpy/references/`（按场景分册）里。
+- **汉化不是一条命令** —— 有 `game/tl/` 走正常路径；没有 tl 目录但游戏是中文的，先扫载荷、只拆引流，保住 `config.replace_text`（删错等于汉化全没）；只有 rpa/rpyc 的包走 strings 收集法，免解包出模板
+- **lint 分引擎版本** —— ≥8.0 用 SDK；7.x 的 lint 结论不可信，改用游戏自带的解释器就地验证，改脚本前先备份 `old-game/` 保住存档
+- **质检不说「看起来没问题」** —— tl 文件按崩溃级 / 显示级 / 提示级分级；术语锁报 LEAK / DRIFT / MIXED；覆盖对照能抓出「清单里有、tl 里没有」的缺口
+- **润色不重润** —— 一轮一批、账本防重复，长跑每两批重读一次判据防同会话漂移，评分走 MQM 抽样
+- **收尾能发版** —— Windows / APK / Web 打包；图片烧字默认只读盘点，换不换由你定
+- **玩家侧也能用** —— 解包、改存档、解锁画廊（画廊判定看 `_seen_ever` 而不是 `_seen_images`，这点很多工具都搞错）、生成攻略
 
-## 为什么可以放心让它动项目
+### 什么时候该装它
 
-写盘默认是不做的。所有检查先只读，确认要改才加 `--apply`；图片里的文字属于资产级改动，会先出一份盘点清单等你同意。
+- 手上是一个视觉小说游戏，想从提取文本一路做到打包发版
+- 汉化完了切不到中文，或者切过去满屏方块、名字栏还是英文
+- 同一个人物前后两种译法，审稿审到眼花
+- 只拿到 rpa / rpyc，想在不碰原包的前提下先出译文模板
+- 要给游戏加个画廊、养成数值、设置项，又不想踩排版和字体的坑
+- 想在别人的游戏里解包、改存档、解锁内容，或者整理一份攻略
 
-引擎版本它会先认。7.x 上的 lint 结论不可信，这种情况改用游戏自带的解释器就地验证；8.0 以上才走 SDK。
-
-判错的时候不猜。每条结论背后都有对应的参考文档和回归用例，而不是「看起来应该没问题」。
-
-它也不替你出美术资源，不替你决定术语怎么翻。
-
-## 碰到它判错
+### 碰到它判错
 
 工具判错、文档和实际不符、命令要绕路，都可以记一条，后面接手的人能看到：
 
@@ -73,19 +155,6 @@ python renpy/scripts/renpy-tools-cli.py all <游戏目录> -l schinese
 python renpy/scripts/renpy-tools-cli.py feedback add --kind K --tool T --symptom S
 ```
 
-## 维护约定
-
-读者只有 AI，所以只留「会漂的东西」和「AI 自己发现不了的东西」。
-
-1. **新增/删除/改名脚本** → 脚本自己声明 `CHECKER`（检查器）或加进 `shared/tool_registry.py` 一行（要 CLI 暴露时）→ `python renpy/scripts/renpy-tools-cli.py docs --write`。清单与目录树都是生成的，没有第二个地方要抄。
-2. **文档里不写数字**：用例数/子命令数/检查项数用 `cli docs` 现算；`test_conventions.py` 会拦住写死的计数。
-3. **独立脚本（不进门面的 `scripts/*/*.py`）必须二选一**：要么有回归（`tests/test_*.py`），要么在对应分组 README 里标「实验性 + 失效模式 + 为什么不能当验收」。两者都没有 = 半入库，谁都说不清它能不能用。
-4. **改了 `scripts/`** → `cd renpy/scripts/tests && python -m unittest discover`，提交前 `python package.py --check`。
-5. **新增 reference** → 挂进 SKILL.md 索引对应分区（否则一致性测试会拦）。
-6. **根目录不放未声明文件**：进 `package.py` 白名单、进 `.gitignore`，或移进 `tmp/` / `docs/` / `cache/`。评估报告一律 `docs/`（本机留档，不入 git）。
-7. **踩到坑 → 记一条**：工具判错/漏判、文档与实际不符、命令要绕，用 `python renpy/scripts/renpy-tools-cli.py feedback add --kind K --tool T --symptom S` 落盘（只写模式，不写项目数据）。接手长任务前 `feedback list --tail 5`；`feedback stats` 里同类 ≥2 条才是系统性问题，单条只当线索、不据此改判定口径。
-8. 变更历史以 `git log` 为准——不再维护手写 CHANGELOG。
-
-## License
+### License
 
 MIT
