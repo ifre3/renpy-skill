@@ -1,6 +1,7 @@
 ---
 name: renpy
-description: "Ren'Py 全栈技能：写游戏与引擎参考（画廊/数值/陷阱/字体排版）+ 工程工具链（lint/编译/打包/翻译/结构分析）+ 汉化全流程（翻译/润色/质检/术语表/名字栏）+ 图片文字只读盘点（改图需授权）+ 玩家侧（解包/存档/解锁/攻略）+ 排错（崩溃/traceback/字体方块/字号不联动）。写游戏、做汉化、跑 lint、打包发行版、解包别人的游戏、排查报错时激活。 Ren'Py localization / i18n."
+version: 1.0.0
+description: "Ren'Py 视觉小说技能：汉化翻译、润色质检、术语锁、字体补字、打包分发、解包存档、写游戏与排错。要汉化 galgame、修字体方块、打包 APK、解包 rpa 或给游戏加画廊时用它。Ren'Py localization / VN translation."
 # 主线面向 ≥8.0。7.x 发行版也能用：旧引擎有专门路径（见「注意事项·旧引擎发行版」，
 # references/tools_boundaries.md 的引擎版本经验整节是 7.4.8 实测结论），但 lint
 # 结果不可信——新 SDK 会把 7.x 的非法 config 当合法掩盖崩溃。
@@ -38,6 +39,7 @@ metadata:
 | 同一个人前后译名不一致（露西 / 鲁茜） | `unify_name_translations.py --step zh-discover`（确定候选 + 证据）→ AI 裁决 → `--step zh-apply`（默认要 `confirmed`）→ `autotranslate.py apply --overwrite`；两步细则见 [references/translation_workflow.md](references/translation_workflow.md) 第 2.6 节 |
 | 专名该翻没翻 / 人名被译中文 / 正文改了 UI 没改 | `termlock`（读 `.cache/term_lock.json`，报 LEAK/DRIFT/MIXED）；汉化粒度先问用户，见 [translation_workflow.md](references/translation_workflow.md) §2.5 |
 | 汉化这个游戏 | [references/translation_workflow.md](references/translation_workflow.md)（**术语表定稿前必须停下征求用户**；`make_glossary.py` 出草稿，AI 定稿后 `--finalize`）。收尾必跑 `tlcoverage`：`untranslated`/`all` 全绿 ≠ 全覆盖；项目根有 `dialogue.tab`（官方 `dialogue <lang>` 导出）时 `untranslated` 会报「清单有、tl 无块」的缺口 |
+| 只有 rpa / rpyc、没有源码怎么汉化 | strings 收集法：`RENPY_LANGUAGE` + `RENPY_UPDATE_STRINGS` 玩一遍，自动生成 `tl/<lang>/strings.rpy` 模板（免解包，对白也生效）；覆盖边界与解包备选见 [translation_workflow.md](references/translation_workflow.md) §2.7 |
 | 过场字幕/标题/按钮的字翻不了、脚本里搜不到 | 先**只读盘点**：`renpy-tools-cli.py imagetext scan <项目>` → AI 看联系表列出候选与体量；**图片替换是资产级改动，默认不做**，用户明确同意后才 `scaffold` / `apply --apply`。授权门与判据见 [references/image_text_translation.md](references/image_text_translation.md) |
 | 翻译腔重 / 润色 / 评估质量 / 无人值守润全篇 | 先**校对**（`direct_polish.py`，0 token）再**润色**（只做一轮 + 账本防重润 + 抽检，评分 `tlaudit`）。长跑**每 2 批重读一次本批提示词**（§10 复位节拍，防同会话漂移）；见 [references/translation_polish.md](references/translation_polish.md) |
 | 没有 tl 目录却是中文 / 弹窗推网站 / 想拆引流 | `renpy-tools-cli.py payloadscan <项目>`（只读）。**拆除前必读** [references/replace_text_hook.md](references/replace_text_hook.md) 第 4 节：**只删引流，必须保留** `config.replace_text` 及其依赖（删错 = 汉化全没） |

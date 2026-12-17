@@ -15,7 +15,8 @@
 - 用户门：默认只读盘点；`--apply` 前须拿到用户对范围（全部/指定场景/指定帧）的明确同意，未授权只试运行不落盘；首次写入 `.bak` fail-closed + 原子替换。
 
 产物落点（对齐约定 #6）：过程文件（原图/候选表/items）进 <游戏根>/.cache/<yyyymmdd>_image_text/；
-交付物（中文替换图）写进 game/tl/schinese/images/（Ren'Py 翻译目录图片覆盖机制）。
+交付物（中文替换图）按**相对 game/ 的原路径原样镜像**写进 game/tl/<lang>/（Ren'Py 翻译目录
+图片覆盖机制：game/gui/x.png → game/tl/<lang>/gui/x.png），不改原文件、不重打包。
 
 依赖：PIL（Ren'Py SDK 自带；独立环境缺失时降级并如实报告）。多进程仅 scan 用。
 判据校准与完整工作流见 references/image_text_translation.md。
@@ -37,6 +38,7 @@ except ImportError:
     _HAS_PIL = False
 
 _LANG = "schinese"  # 目标语言；后续可参数化
+IMAGE_EXT = (".webp", ".png", ".jpg", ".jpeg")
 
 
 # --------------------------------------------------------------------------- rpa 读取
@@ -66,10 +68,54 @@ def _read_img(f, index, key, name):
     return f.read(l)
 
 
-def _find_rpa(game_dir):
-    """找 game/archive.rpa；没有则报告。"""
-    p = os.path.join(game_dir, "game", "archive.rpa")
-    return p if os.path.isfile(p) else None
+def _find_rpas(game_dir):
+    """game/ 下所有 *.rpa（archive.rpa、patch.rpa…）；没有返回空表。"""
+    g = os.path.join(game_dir, "game")
+    if not os.path.isdir(g):
+        return []
+    return [os.path.join(g, n) for n in sorted(os.listdir(g)) if n.lower().endswith(".rpa")]
+
+
+def _rel(name):
+    """rpa 条目 → 相对 game/ 的路径（去掉可能的 game/ 前缀）。"""
+    rel = name.replace("\\", "/").lstrip("./")
+    if rel.startswith("game/"):
+        rel = rel[5:]
+    return rel
+
+
+def _collect_jobs(game_dir, pattern=None):
+    """枚举待检测图片：game/ 下散图 + 所有 rpa 条目；同名散图优先（与引擎加载一致）。
+    返回 [(name, kind, ref, entry)]，name 是相对 game/ 的路径，apply 直接按它镜像到 tl/<lang>/。"""
+    rgx = re.compile(pattern, re.I) if pattern else None
+    src = {}
+    root = os.path.join(game_dir, "game")
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in ("tl", "cache", "saves", "__pycache__")]
+        for fn in files:
+            if not fn.lower().endswith(IMAGE_EXT):
+                continue
+            ap = os.path.join(base, fn)
+            rel = os.path.relpath(ap, root).replace("\\", "/")
+            src[rel] = ("file", ap, ap)
+    for rpa in _find_rpas(game_dir):
+        try:
+            f, idx, key = _open_rpa(rpa)
+            f.close()
+        except Exception as ex:
+            print("  跳过 %s：%s" % (os.path.basename(rpa), ex))
+            continue
+        for n in idx:
+            if not n.lower().endswith(IMAGE_EXT):
+                continue
+            rel = _rel(n)
+            if rel in src:
+                continue
+            src[rel] = ("rpa", rpa, n)
+    jobs = [(k, src[k][0], src[k][1], src[k][2]) for k in src
+            if (rgx.search(k) if rgx else True)]
+    jobs.sort()
+    return jobs
 
 
 # --------------------------------------------------------------------------- 检测判据
@@ -99,14 +145,28 @@ def _is_textcard(bg, bright, bw, bh):
     return bg < 15 and 0.0012 < bright < 0.09 and bw > 0.05
 
 
-_G = {}
-def _init_worker(rpa):
-    _G["f"], _G["idx"], _G["key"] = _open_rpa(rpa)
+_R = {}
+def _raw_of(kind, ref, entry):
+    """按 job 取原图字节：散图读盘，rpa 条目走缓存的包句柄。"""
+    if kind == "file":
+        with open(entry, "rb") as fh:
+            return fh.read()
+    h = _R.get(ref)
+    if h is None:
+        h = _open_rpa(ref)
+        _R[ref] = h
+    f, idx, key = h
+    return _read_img(f, idx, key, entry)
 
 
-def _work(name):
+def _init_worker():
+    _R.clear()
+
+
+def _work(job):
+    name, kind, ref, entry = job
     try:
-        raw = _read_img(_G["f"], _G["idx"], _G["key"], name)
+        raw = _raw_of(kind, ref, entry)
         bg, bright, bw, bh = _analyze(raw)
         cand = _is_textcard(bg, bright, bw, bh)
         return dict(name=name, bg=bg, bright=bright, bw=bw, bh=bh, cand=cand)
@@ -114,39 +174,38 @@ def _work(name):
         return dict(name=name, cand=False, error=str(ex)[:80])
 
 
-def cmd_scan(game_dir, work_dir, keep_images):
+def cmd_scan(game_dir, work_dir, keep_images, pattern=None):
     if not _HAS_PIL:
         print("依赖缺失：scan 需要 PIL（Ren'Py SDK 自带）。"); return 2
-    rpa = _find_rpa(game_dir)
-    if not rpa:
-        print("未找到 %s" % os.path.join(game_dir, "game", "archive.rpa")); return 2
+    if not os.path.isdir(os.path.join(game_dir, "game")):
+        print("不是 Ren'Py 游戏根（缺 game/）：%s" % game_dir); return 2
     os.makedirs(work_dir, exist_ok=True)
-    f, idx, key = _open_rpa(rpa)
-    names = [n for n in idx
-             if n.lower().endswith((".webp", ".png", ".jpg", ".jpeg"))
-             and re.search(r"\(\d+\)\.(webp|png|jpg)", n.lower())]
-    f.close()
-    print("带编号序列图 %d 张，开始多进程检测..." % len(names))
+    jobs = _collect_jobs(game_dir, pattern)
+    if not jobs:
+        print("没找到可检测的图片（rpa 与 game/ 散图都没有）。"); return 2
+    print("待检测图片 %d 张（game/ 散图 + 全部 rpa%s），开始多进程检测..." % (
+        len(jobs), "，已按 --pattern 收窄" if pattern else ""))
 
     from multiprocessing import Pool, cpu_count
     results = []
     t0 = time.time()
-    with Pool(min(10, cpu_count()), initializer=_init_worker, initargs=(rpa,)) as pool:
-        for i, res in enumerate(pool.imap_unordered(_work, names, chunksize=8)):
+    with Pool(min(10, cpu_count()), initializer=_init_worker) as pool:
+        for i, res in enumerate(pool.imap_unordered(_work, jobs, chunksize=8)):
             results.append(res)
             if (i + 1) % 400 == 0:
                 print("  进度 %d/%d 用时%.0fs 候选%d" % (
-                    i + 1, len(names), time.time() - t0,
+                    i + 1, len(jobs), time.time() - t0,
                     sum(1 for r in results if r["cand"])))
     cands = sorted([r for r in results if r["cand"]], key=lambda r: r["name"])
 
     # 导出候选原图到工作目录，记录文字框（供 scaffold/apply 用）
     orig_dir = os.path.join(work_dir, "originals")
     os.makedirs(orig_dir, exist_ok=True)
-    f, idx, key = _open_rpa(rpa)
+    jobs_by_name = {j[0]: j for j in jobs}
     items = []
     for i, r in enumerate(cands):
-        raw = _read_img(f, idx, key, r["name"])
+        _, kind, ref, entry = jobs_by_name[r["name"]]
+        raw = _raw_of(kind, ref, entry)
         im = Image.open(BytesIO(raw)).convert("RGB")
         W, H = im.size
         tw = 256; th = max(1, int(H * tw / W))
@@ -161,7 +220,7 @@ def cmd_scan(game_dir, work_dir, keep_images):
         t = im.copy(); t.thumbnail((360, 360))
         items.append(dict(id=i, name=r["name"], short=os.path.basename(r["name"]),
                           file=fn, w=W, h=H, box=box_orig, bg=r["bg"]))
-    f.close()
+    _R.clear()
 
     # 出候选联系表（AI 看图判定用）
     _make_contact_sheet(items, work_dir, orig_dir)
@@ -233,15 +292,14 @@ def _find_font(game_dir):
 
 
 def _out_path(game_dir, name, lang):
-    sub = "Other/cutscene"
-    low = name.lower()
-    if "4scene" in low: sub = "Intro/IntroScene 4"
-    elif "scareroom" in low: sub = "Other/scene4"
-    elif "ptt" in low: sub = "Intro/ptt"
-    elif "thinknothing" in low: sub = "Intro/thinknothing"
-    elif "unleash" in low: sub = "Intro/unleash"
-    base = os.path.basename(name)
-    return os.path.join(game_dir, "game", "tl", lang, "images", *sub.split("/"), base)
+    """按相对 game/ 的原路径原样镜像到 tl/<lang>/（官方覆盖规则，见 translation.html）：
+    images/ui/title.png → game/tl/schinese/images/ui/title.png；
+    gui/main_menu.png   → game/tl/schinese/gui/main_menu.png。
+    路径不镜像就静默回退原图，所以这里不做任何归类改名。"""
+    parts = [p for p in _rel(name).split("/") if p not in ("", ".", "..")]
+    if not parts:
+        raise ValueError("图片路径为空：%r" % name)
+    return os.path.join(game_dir, "game", "tl", lang, *parts)
 
 
 def _erase_and_draw(im, item, font_path):
@@ -360,10 +418,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Ren'Py 图片烧录文字汉化（translate 块碰不到的图片字）")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("scan", help="解包 rpa + 多进程检测带烧录文字的帧")
+    p = sub.add_parser("scan", help="检测 rpa/散图中带烧录文字的图片")
     p.add_argument("game_dir"); p.add_argument("--work-dir", default=None,
                    help="过程目录，默认 <游戏根>/.cache/<日期>_image_text")
     p.add_argument("--keep-images", action="store_true", help="导出候选原图（默认导出，供 apply 用）")
+    p.add_argument("--pattern", default=None,
+                   help="只扫路径匹配该正则的图（大项目收窄用，如 '4scene' 或 'gui/'）")
 
     p = sub.add_parser("scaffold", help="依候选生成 translations.json 译文骨架")
     p.add_argument("game_dir"); p.add_argument("--work-dir", default=None)
@@ -381,7 +441,7 @@ def main(argv=None):
     if not wd:
         stamp = datetime.now().strftime("%Y%m%d")
         wd = os.path.join(ns.game_dir, ".cache", stamp + "_image_text")
-    if ns.cmd == "scan": return cmd_scan(ns.game_dir, wd, True)
+    if ns.cmd == "scan": return cmd_scan(ns.game_dir, wd, True, ns.pattern)
     if ns.cmd == "scaffold": return cmd_scaffold(ns.game_dir, wd)
     if ns.cmd == "apply": return cmd_apply(ns.game_dir, wd, ns.lang, ns.apply)
     if ns.cmd == "gui": return cmd_gui(ns.game_dir, wd)

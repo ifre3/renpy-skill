@@ -116,6 +116,25 @@
 - **默认要人工确认**：裁决项必须标 `"confirmed": true` 才落盘；`--auto --min-confidence 0.9` 才按置信度自动放行。错判会把别的角色台词改掉，所以默认不放行。
 - **落盘不自己写文件**：`python translate/autotranslate.py apply <tl_dir> --input .cache/name_zh_variants_apply.json --overwrite`——复用它的锚点三重匹配（file/line/原文）、原子写与 `.bak`；回滚用 `.bak` 覆盖回原文件。`unify --rollback` 只作用于它自己的 Step 3 替换，两套备份不要混用。
 
+## 2.7 无源码项目（只有 rpa / rpyc）：strings 收集法
+
+发行版常常只剩 `game/*.rpa` 与 `.rpyc`，没有 `.rpy`——`translate` 命令生不出骨架，`tlcoverage` 也无从对照。官方给非授权汉化留的口子是**字符串翻译**：先让引擎把"实际显示过的文本"收集成模板，再逐条填译文。
+
+```bash
+# 1. 收集（Windows PowerShell：$env:RENPY_LANGUAGE="schinese"; $env:RENPY_UPDATE_STRINGS="1"）
+RENPY_LANGUAGE=schinese RENPY_UPDATE_STRINGS=1 ./游戏可执行文件
+# 2. 走遍全部分支（含菜单、设置、存档确认、结局）后退出
+# 3. 得到 game/tl/schinese/strings.rpy（translate schinese strings: 模板，new 全空）
+```
+
+- 覆盖的是**经过翻译系统的串**：对白、菜单选项、`_()`/`__()` 包过的界面文本。没标记 `_()` 的 screen 字面量收不到，走 `config.replace_text`（§7）。
+- **只收集到走过的分支**：多结局、隐藏线没玩到就没条目。覆盖率与"是否走遍"成正比，不能拿一次通关当全覆盖。
+- 生成后它就是普通 tl 文件，按 §3/§4 翻译与审校，`tlcheck` 照常能查。
+- 游戏没有语言切换入口时，加 `init python: config.language = "schinese"`（或 `setup_i18n` 生成按钮），否则译文不生效。
+- 图片、视频、字体不在收集范围：按 §6 的 `tl/<lang>/` 同路径覆盖处理。
+
+要**长期维护或双语切换**才值得解包反编译（[player_tools.md](player_tools.md)）：`rpatool` 解包 + `unrpyc` 还原 `.rpy`，回到正常 tl 流程；代价是作者更新后要重新对齐。一次性交付优先走上面的收集法，不动包体。
+
 ## 3. 翻译规则
 
 ### 3.0 开工确认门（项目级翻译必经，一次问清，不连环追问）
@@ -244,6 +263,7 @@ python renpy-tools-cli.py tlcoverage <项目> -l schinese   # 源脚本↔tl 文
 4. `ui` 的「init python 数据长文」：角色资料页、图鉴说明常写成字典在 screen 里循环渲染，任何 tl 检查都看不见
 5. 过场独白（`centered` 段）属 say 系，正常会进 tl；抽查若干条确认有中文即可，不必逐条
 6. 图片烤字只能目验：进游戏看主菜单、按钮、CG 内嵌字幕；**默认只记录不替换**，是否处理按 [image_text_translation.md](image_text_translation.md) 〇 的授权门走
+7. 只有 rpa/rpyc 的项目：`strings.rpy` 收集覆盖（§2.7）——条目只来自走过的分支，没条目 ≠ 没文本
 
 **给 screen 补 `_()` 有两个坑**：`text _("...")` 只对纯字面量有效，插值串（`"Day [totaldays]"`）要写成 `text _("Day [totaldays]")` 后**再补对应 strings 条目**，否则退化成 key 原样显示；`init python` 里写 `_()` 是在语言设定**之前**求值，等于没翻，必须在渲染处（screen 表达式）套 `_()`。
 
@@ -252,7 +272,6 @@ python renpy-tools-cli.py tlcoverage <项目> -l schinese   # 源脚本↔tl 文
 ## 6. 图片 / 视频 / 字体的语言级资源覆盖
 
 文本翻译之外，Ren'Py 支持把资源**按原路径同名**放进 `tl/<lang>/` 下，切换到该语言时引擎优先加载，原文件零改动：
-
 ```
 game/tl/schinese/images/ui/title.png      # 覆盖 game/images/ui/title.png
 game/tl/schinese/videos/op.webm           # 覆盖同名视频（须 webm/VP9）
@@ -263,6 +282,25 @@ game/tl/schinese/fonts/MiSans-Regular.ttf
 - **视频内嵌字幕**：重压导出后转 webm（Ren'Py 只认 webm）；格式不对会静默不播
 - **合成字体（保持原游戏字体风格）**：FontCreator 打开原英文字体 + 中文字体，把 CJK 字形按相同码点选择性粘贴进原字体，字形转换器调粗细，导出后**原名**放 `tl/schinese/fonts/`。常规字体注入用 `scripts/setup/setup_fonts.py` 即可，不必合成
 - 语言切换按钮 / 默认语言：`scripts/setup/fix_lang_button.py` + `switch_default_language.py`（三件套排查顺序见 SKILL.md 注意事项）
+
+### 6b. screen / label 整段替换（按语言换定义）
+
+文本级翻译之外，Ren'Py 允许按语言替换**整段定义**：
+
+```renpy
+translate schinese screen preferences():
+    # 整屏重写；没重写的部分沿用原定义
+
+translate schinese label chapter1:
+    # 整段剧情重写（含跳转、变量）
+
+translate None screen main_menu():
+    # None = 所有语言生效，适合加语言按钮、改版式
+```
+
+- 适合：界面要重排版（中文更长）、菜单要加语言选择、个别 label 的台词要整体重写。
+- 坑：替换的是**定义**，不是运行期映射——切语言后已进入的 label 不会自动切到另一版；`translate None` 的 screen 会盖住所有语言分支，写之前先确认没有别的语言块改同一屏。
+- 只改文案时不要用这层：直接改 `tl/<lang>/*.rpy` 的串更省事，也才能被 `tlcheck` 统计到。
 
 ## 7. 查缺补漏兜底：`config.replace_text`
 

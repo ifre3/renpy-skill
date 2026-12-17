@@ -35,9 +35,11 @@
 
 ## 二、原理与硬性边界
 
-- Ren'Py 翻译目录图片覆盖机制：语言为 `schinese` 时，`game/tl/schinese/images/<同名相对路径>` 的图片
-  会**优先于** `game/`（含 `archive.rpa` 内）的原图被加载。所以汉化 = 生成同名中文图放进 tl 目录，
-  **不改原文件、不用重打包**。
+- Ren'Py 翻译目录图片覆盖机制：语言为 `schinese` 时，`game/tl/schinese/<与 game/ 下完全相同的相对路径>`
+  的图片会**优先于**原图（含 `archive.rpa` 内）被加载。例：`game/gui/main_menu.png` →
+  `game/tl/schinese/gui/main_menu.png`；`game/images/ui/title.png` → `game/tl/schinese/images/ui/title.png`。
+  **路径不镜像会静默回退原图**（看起来像"跑了但没生效"）。所以汉化 = 生成同名中文图按原路径写进
+  tl 目录，**不改原文件、不用重打包**；`image_text.py` 已按此规则自动镜像，不需要手写子目录。
 - 因此唯一可行路径是**替换图片**：读出原图 → 擦掉原文字像素 → 在原位置叠中文 → 按原名写回 tl 目录。
 - 确定性的重活（解包/检测/擦字/排版/写盘/备份）交给脚本；**判断**（哪些帧真有字、译什么、背景类型）
   交给 AI 看候选表定。GUI 确认页只是给人兜底的可选层，AI 不需要走。
@@ -49,8 +51,10 @@
 
 ### 0. 前置
 ```
-python image_text.py scan <GAME>              # 解包 archive.rpa + 多进程检测带文字的帧
+python image_text.py scan <GAME>              # 扫 game/ 散图 + 全部 *.rpa，多进程检测带文字的帧
 ```
+- 扫描面：`game/` 下散图（跳过 `tl/`、`cache/`、`saves/`）+ `game/*.rpa` 全部条目，同名散图优先；写盘按原相对路径镜像到 `tl/<lang>/`。
+- 大项目可用 `--pattern` 收窄（正则，匹配相对路径），如 `--pattern "gui/|4scene"`；不加则全扫。
 - 解包走 RPA 头 `RPA-<ver>\n<offset hex> <key hex>`，索引 zlib 压缩，条目偏移/长度要 `^key`。
 - 检测判据（已用真/假样本校准，见下）：`bg<15 and 0.0012<bright<0.09 and bw>0.05`。
 - 产出：`candidates.json` + `contact_*.jpg`（候选联系表）+ `originals/`（候选原图）。
@@ -107,7 +111,7 @@ python image_text.py gui <GAME>              # 启动本地静态服务并打开
 
 | 工具 | 能做什么 | 边界 |
 |------|----------|------|
-| 本工具 `image_text.py` | 批量检测+定位+擦字+叠中文，本地、免费、可批量 | 检测是启发式，需 AI 看表剔除误检；擦字质量依赖背景干净度 |
+| 本工具 `image_text.py` | 批量检测+定位+擦字+叠中文，本地、免费、可批量；扫 rpa+散图，写盘按原相对路径镜像 | 检测是启发式，需 AI 看表剔除误检；擦字质量依赖背景干净度；不处理视频 |
 | **RuneTranslate**（runetranslate.com，Win/Mac/Linux） | 专为烧录文字：detect→clean(重建真实背景)→typeset→bake；支持 Ren'Py `.rpa` 免重打包；文字框可拖/缩放/旋转/撤销 | 检测/清洁走托管服务有每日限额（免费档只能看不能改图）；明确**不支持批量**；翻译走自己的 API。适合复杂帧逐张精修 |
 | manga-image-translator / BallonsTranslator | 漫画气泡：自动检测→擦除修复→嵌字，开源可本地 | 偏漫画排版，游戏画面需适配 |
 | LunaTranslator / RenpyLens | Hook/OCR **实时覆盖**字幕，不改游戏文件 | 即时看懂剧情用，不生成永久汉化 |

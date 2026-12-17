@@ -1,0 +1,5 @@
+interface:
+  display_name: "Ren'Py"
+  short_description: "汉化、质检、打包 Ren'Py 视觉小说"
+policy:
+  allow_implicit_invocation: true
