@@ -1036,5 +1036,50 @@ class TestAuditFourColumns(unittest.TestCase):
         self.assertEqual(R._batch_no_from("entries.json"), -1)
 
 
+class TestGlossaryHitInjection(unittest.TestCase):
+    """只注入本批命中的术语（同 renpy-translator 的按批匹配注入，省读全表的 token）。"""
+
+    def test_hits_from_orig_and_trans(self):
+        pairs = [("Bright", "觉醒者"), ("Kitsune", "九尾"), ("Alice", "爱丽丝")]
+        items = [_e("a.rpy", 1, orig="Bright said hi", trans="觉醒者说你好")]
+        hits = P.glossary_hits_for_items(pairs, items)
+        names = [s for s, _ in hits]
+        self.assertIn("Bright", names)
+        self.assertNotIn("Alice", names)
+
+    def test_hits_by_translated_name(self):
+        pairs = [("Kitsune", "九尾")]
+        items = [_e("a.rpy", 1, orig="(kitsune noise)", trans="九尾的叫声")]
+        self.assertIn(("Kitsune", "九尾"), P.glossary_hits_for_items(pairs, items))
+
+    def test_short_ascii_terms_not_matched(self):
+        pairs = [("I", "我")]
+        items = [_e("a.rpy", 1, orig="I see", trans="我看见")]
+        self.assertEqual(P.glossary_hits_for_items(pairs, items), [])
+
+    def test_render_prompt_lists_hits_instead_of_read_whole(self):
+        items = [_e("a.rpy", 1, orig="Bright", trans="觉醒者")]
+        md = P.render_prompt(1, items, ["s1"], False, [], [], "术语表.xlsx",
+                             glossary_hits=[("Bright", "觉醒者")])
+        self.assertIn("Bright → 觉醒者", md)
+        self.assertIn("未列出的不代表不存在", md)
+        md2 = P.render_prompt(1, items, ["s1"], False, [], [], "术语表.xlsx")
+        self.assertIn("润色前先读", md2)
+
+    def test_load_glossary_pairs_from_xlsx(self):
+        try:
+            from openpyxl import Workbook
+        except ImportError:
+            self.skipTest("openpyxl 不可用")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "术语表.xlsx")
+            wb = Workbook()
+            ws = wb.active
+            ws.append(["原文", "译文", "备注"])
+            ws.append(["Bright", "觉醒者", ""])
+            wb.save(path)
+            self.assertEqual(P.load_glossary_pairs(path), [("Bright", "觉醒者")])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

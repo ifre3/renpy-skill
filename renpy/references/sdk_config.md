@@ -67,9 +67,14 @@ cli.web_build("项目路径")                # Web (HTML5)
 ```python
 cli.translate("项目路径", "chinese")                          # 生成翻译模板
 cli.translate("项目路径", "chinese", empty=True)              # 空模板
+cli.translate("项目路径", "chinese", count=True)              # 只统计缺多少译文，不写文件
 cli.extract_strings("项目路径", "chinese", "out.json")        # 导出字符串为 JSON
 cli.merge_strings("项目路径", "chinese", "translations.json") # 合并回项目
 ```
+
+`count=True` 对应 Ren'Py 原生 `translate <lang> --count`：不写文件，打一行
+`<lang>: N missing dialogue translations, M missing string translations.`
+——这是「官方口径还缺多少」的终验数字，收工时要求 dialogue 与 string 都是 0。
 
 ### 官方命令直用（本 skill 未包装，按需直接写命令行）
 
@@ -109,10 +114,12 @@ python cli.py "D:/my_game" lint --sdk "D:/renpy-sdk"
 python cli.py "D:/my_game" run
 python cli.py "D:/my_game" distribute
 python cli.py "D:/my_game" translate chinese   # 翻译需要语言参数（extra 位置参数）
+python cli.py "D:/my_game" translate chinese --count   # 只统计缺失（不写文件）
 ```
 
 可用命令：`run | lint | compile | distribute | translate | android_build | web_build`
-`--sdk` 可选；translate 需要 extra 位置参数指定语言；退出码透传子进程返回码。
+`--sdk` 可选；translate 需要 extra 位置参数指定语言；`--count` 仅 translate
+（官方 --count）：不写文件，只打印缺多少 dialogue/string 译文；退出码透传子进程返回码。
 
 ---
 

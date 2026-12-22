@@ -41,3 +41,6 @@ CHANGELOG.md
 
 # 工作区记忆目录（宿主工具 session 产物，见维护约定 #6）。
 .workbuddy/
+
+# 技能加载器在仓库内解出的快照目录（Loomy 运行时产物，非仓库内容）。
+.loomy-skill-learned-*/

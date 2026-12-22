@@ -35,7 +35,12 @@ python checks/tl_check.py MyGame-1.0-pc --stale                              # �
 
 - **`untranslated` 吃 tl 目录**（不是项目目录），`all` 会自动换算；单独调用时必须自己传 tl 目录。
 - **`all` 退出码 1 = 查出了问题**，不是脚本崩溃（崩溃会打印 traceback）。缺 `game/tl/<lang>` 时 `all` 会列明跳过哪些项并提示先跑 `setup_i18n`。
-- **`all --json` 给机器**：stdout 是一份纯 JSON（`summary` + 每项 `status`/`counts`/`headline`/`log` + `next_actions`），人看的部分全被压掉；完整正文落在 `<项目>/.cache/audit/<时间戳>/<子命令>.log`，要看细节读日志，不必重跑。`-q` 静音但保持文本汇总，`--no-log` 不落盘。
+- **`all` 默认只打结论**：非 ok 项一行结论 + 最多 3 条证据行（`file.rpy:12` 这类坐标）+ `next_actions`；不再把每份检查原文打屏（过去最小项目就 12k 字符）。完整原文在 `<项目>/.cache/audit/<时间戳>/<子命令>.log`；想看每项检查原文加 `-v/--verbose`，`-q` 只留结尾汇总，`--no-log` 不落盘。
+- **`all` 并发跑**：各检查器只读、互不依赖，默认并发子进程（`_run_jobs`，最多 8 路），墙钟时间降到「最慢那一项」一档；`-v/--verbose` 逐项打原文时仍按顺序跑。
+- **`all --json` 给机器**：stdout 是一份纯 JSON（`summary` + 每项 `status`/`counts`/`headline`/`evidence`/`log` + `next_actions`）；完整正文同上落日志。
+- **任一子命令加 `--json` 都有机器可读摘要**：门面统一包一层（`tool`/`status`/`counts`/`headline`/`evidence`）；自带 `--json` 语义的（`linear` / `charname` / `payloadscan` / `tlaudit`）仍走原生。
+- **子命令可按文件名叫**：`check_term_lock` / `add_fonts` / `tl_check` 这类别名由脚本文件名派生（`tool_registry.ALIASES`），连字符写法也认；猜错名时报告最近似的 3 个而不是吐全表。
+- **`termlock` 缺术语锁时为 skip**（不算错）：没建 `.cache/term_lock.json` 的项目不会把 `all` 恒定打成「有错误」（`--lock <文件>` 时交给脚本自己判）。
 - **`state` 管账本**：`show` / `init` / `advance` / `decide` / `check`，读写 `<项目>/.cache/<flow>_state.json`（原子写 + `.bak`，`done` 幂等去重）。跨会话续跑先 `state show`，别再手改 JSON。
 
 `urm` 是写入类，不进 `all`。

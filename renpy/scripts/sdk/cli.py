@@ -153,13 +153,16 @@ class RenPyCLI:
     # ── 翻译与本地化 ────────────────────────────────────
 
     def translate(self, project_dir: str, language: str,
-                  empty: bool = False, strings_only: bool = False) -> subprocess.CompletedProcess:
-        """生成/更新翻译文件。"""
+                  empty: bool = False, strings_only: bool = False,
+                  count: bool = False) -> subprocess.CompletedProcess:
+        """生成/更新翻译文件。count=True 时只统计缺失译文（不写文件，传 --count）。"""
         args = [project_dir, "translate", language]
         if empty:
             args.append("--empty")
         if strings_only:
             args.append("--strings-only")
+        if count:
+            args.append("--count")
         return self._run(args)
 
     def extract_strings(self, project_dir: str, language: str,
@@ -209,6 +212,8 @@ def main():
     ], help="要执行的命令")
     parser.add_argument("extra", nargs="?", default=None,
                         help="translate 需要：目标语言（如 chinese）")
+    parser.add_argument("--count", action="store_true",
+                        help="translate：只统计缺失译文条数，不写文件（Ren'Py 原生 --count）")
     parser.add_argument("--sdk", default=None, help="SDK 路径")
 
     args = parser.parse_args()
@@ -224,7 +229,7 @@ def main():
     if args.command == "translate":
         if not args.extra:
             parser.error("translate 需要 extra 参数指定语言，例如：python cli.py <项目> translate chinese")
-        result = method(args.project_dir, args.extra)
+        result = method(args.project_dir, args.extra, count=args.count)
     else:
         result = method(args.project_dir)
     print(cli.format_result(result))

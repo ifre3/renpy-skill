@@ -20,6 +20,7 @@
 
 import argparse
 import datetime
+import difflib
 import json
 import os
 import subprocess
@@ -92,6 +93,7 @@ def _split_all_args(child_args):
     i = 0
     # 带值的选项：登记在此的选项会连同它的取值一起跳过，否则取值会被误当成
     # 项目路径（--glossary 术语表.xlsx 是 2026-11-08 加的两项）。
+    # 这份清单只是快路：没登记的带值选项由下方「优先取真存在的目录」兑底。
     value_opts = {
         "-l",
         "--language",
@@ -103,6 +105,7 @@ def _split_all_args(child_args):
         "--glossary",
         "--glossary-allow",
     }
+    candidates = []
     while i < len(rest):
         tok = rest[i]
         if tok in value_opts:
@@ -111,9 +114,12 @@ def _split_all_args(child_args):
         if tok.startswith("-"):
             i += 1
             continue
-        if project is None:
-            project = tok
+        candidates.append(tok)
         i += 1
+    # 优先取「真实存在的目录」：未登记的 `--flag 值` 夹在前面时，目前会把
+    # 它的取值当项目路径；目录判定能挡住这类误判。都不存在时退回首项。
+    project = next((c for c in candidates if os.path.isdir(c)),
+                   candidates[0] if candidates else None)
     lang = None
     for flag in ("-l", "--language", "--lang"):
         if flag in rest:
@@ -224,27 +230,69 @@ def run_script_captured(name, args, log_path=None, echo=True):
     return rc, "".join(chunks)
 
 
+def run_checker_json(name, args):
+    """通用 `--json`：任一子命令 → 一份机器可读摘要（stdout 纯 JSON）。
+
+    过去只有少数检查器认 --json，其余只能读人类可读文本。这里统一包一层：
+    收下子进程输出，复用 all_report 的归一（counts / headline / evidence /
+    status），退出码沿用子命令自己的（0/1/2，不压平）。
+    """
+    rc, text = run_script_captured(name, args, None, echo=False)
+    parsed = all_report.parse_output(text)
+    payload = {
+        "tool": name,
+        "status": all_report.status_of(rc, parsed),
+        "exit_code": rc,
+        "counts": parsed["counts"],
+        "headline": parsed["headline"],
+        "evidence": all_report.evidence(text),
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0 if rc == 0 else (1 if rc == 1 else 2)
+
+
+def _generic_json_args(cmd, child_args):
+    """`--json` 由门面接管还是原样透传。
+
+    返回去掉 --json 的参数列表 → 门面接管；返回 None → 子命令自己认 --json
+    （linear 是 flag 型；charname/payloadscan/tlaudit 后面跟了路径才是原生导出）。
+    """
+    if cmd in REG.NATIVE_JSON_FLAG:
+        return None
+    if cmd in REG.NATIVE_JSON_PATH and "--json" in child_args:
+        i = child_args.index("--json")
+        if i + 1 < len(child_args) and not child_args[i + 1].startswith("-"):
+            return None
+    return [t for t in child_args if t != "--json"]
+
+
 def _parse_all_flags(child_args):
     """拆出 all 自己的旗标，其余原样透传给检查器。
 
-    只吃三个：`--json`（汇总输出）、`-q/--quiet`（不打检查器正文）、
-    `--no-log`（不落日志）。`--json` 不下传——23 个检查器里只有 5 个支持它，
-    下传会让其余 18 个在 argparse 上 rc=2，把「工具不支持」伪装成「项目有病」。
+    吃四个：`--json`（汇总输出）、`-v/--verbose`（打每项检查原文）、
+    `-q/--quiet`（不打任何正文，只留结尾汇总）、`--no-log`（不落日志）。
+    **默认两者都不打**——只给结论 + 证据行（见 all_report.render_compact）：
+    过去默认把 19 份检查原文全打屏（最小项目 12k 字符）。
+    `--json` 不下传——检查器里只有少数支持它，
+    下传会让其余在 argparse 上 rc=2，把「工具不支持」伪装成「项目有病」。
     """
     as_json = False
     quiet = False
     no_log = False
+    verbose = False
     rest = []
     for tok in child_args:
         if tok == "--json":
             as_json = True
+        elif tok in ("-v", "--verbose"):
+            verbose = True
         elif tok in ("-q", "--quiet"):
             quiet = True
         elif tok == "--no-log":
             no_log = True
         else:
             rest.append(tok)
-    return as_json, quiet, no_log, rest
+    return as_json, quiet, no_log, verbose, rest
 
 
 def _default_log_dir(project):
@@ -255,10 +303,52 @@ def _default_log_dir(project):
     return os.path.join(project, ".cache", "audit", stamp)
 
 
+def _run_jobs(jobs):
+    """并发跑一批检查器（全是只读、互不依赖），结果按 jobs 顺序返回。
+
+    Windows 上每个子进程 ~0.9s 几乎全花在解释器启动/import 上，串行 19 个要 ~19s；
+    并发后墙钟时间降到「最慢那个」一档。每个子进程各自捕获 stdout，不共享。
+    jobs: [(name, args, log_path, echo), ...] → [(rc, text), ...]
+    """
+    if not jobs:
+        return []
+    workers = min(8, os.cpu_count() or 4)
+    if workers <= 1 or len(jobs) <= 1:
+        return [run_script_captured(*j) for j in jobs]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futs = [ex.submit(run_script_captured, *j) for j in jobs]
+        return [f.result() for f in futs]
+
+
+def _optional_requirement(name, project, child_args):
+    """缺可选前置时不该算「错」，而是「不适用（skip）」。
+
+    termlock 需要 `<项目根>/.cache/term_lock.json`；没建术语锁的项目上它
+    退出码 2，会把任意项目的 all 恒定打成「有错误」（all_green 永远 False）。
+    给了 --lock 就不猜（用户显式指定路径，让脚本自己报）。
+    """
+    if name == "termlock" and project:
+        if "--lock" in child_args:
+            return None
+        root = project
+        if not os.path.isdir(os.path.join(root, "game")):
+            if os.path.basename(root).lower() == "game":
+                root = os.path.dirname(root)
+        lock = os.path.join(root, ".cache", "term_lock.json")
+        if not os.path.isfile(lock):
+            return ("无术语锁 .cache/term_lock.json（先 make_glossary 建锁；"
+                    "或单跑 termlock --lock <文件>）")
+    return None
+
+
 def run_all(child_args):
-    as_json, quiet, no_log, rest = _parse_all_flags(child_args)
+    as_json, quiet, no_log, verbose, rest = _parse_all_flags(child_args)
     if as_json:
         quiet = True
+    # 逐项检查的标题/原文块只在 --verbose 打；默认档只给结论 + 证据行
+    header = verbose and not as_json
+    echo = verbose and not quiet and not as_json
     project, lang = _split_all_args(rest)
     if not lang:
         # 没显式 -l：从 tl/ 推断唯一语言。多门时不要拿 DEFAULT_LANG 硬猜——
@@ -277,23 +367,23 @@ def run_all(child_args):
     started = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
     t0 = time.time()
 
-    if not as_json:
+    if header:
         print("=" * 60)
         print("  ALL: " + " + ".join(ALL_GROUP))
         print("=" * 60)
 
     entries = []
     if tl_dir:
-        if not as_json:
+        if header:
             print(f"tl 目录: {tl_dir}")
             if log_dir:
                 print(f"日志目录: {log_dir}")
             print()
     else:
         skipped = sorted(NEEDS_TL_DIR & set(ALL_GROUP))
-        # 提示用项目路径（人看得懂），日志里也留一份
+        # 提示用项目路径（人看得懂），日志里也留一份；--json 时走 stderr 保 stdout 纯净
         print(f"[WARN] 未找到 {project}/game/tl/{lang}", file=sys.stderr if as_json else sys.stdout)
-        if not as_json:
+        if header:
             print("       以下翻译侧检查将跳过：")
             print("         " + " ".join(skipped))
             print("       这是预期行为（项目还没建翻译目录），不是错误。")
@@ -302,30 +392,63 @@ def run_all(child_args):
                 % lang
             )
 
+    slots = []          # ALL_GROUP 顺序：("skip", entry) 或 ("job", name, args, log_path)
     for name in ALL_GROUP:
         if name in NEEDS_TL_DIR and not tl_dir:
-            entries.append(all_report.skip_entry(name, TOOL_DESC[name],
-                                                 reason=f"无 {lang} 翻译目录"))
-            if not as_json:
+            slots.append(("skip", all_report.skip_entry(
+                name, TOOL_DESC[name], reason=f"无 {lang} 翻译目录")))
+            if header:
                 print(f"\n--- {name} {'-' * (50 - len(name))}")
                 print(f"  -- 跳过：无 {lang} 翻译目录")
+            continue
+
+        reason = _optional_requirement(name, project, rest)
+        if reason:
+            slots.append(("skip", all_report.skip_entry(
+                name, TOOL_DESC[name], reason=reason)))
+            if header:
+                print(f"\n--- {name} {'-' * (50 - len(name))}")
+                print(f"  -- 跳过：{reason}")
             continue
 
         args = rest
         if name in TL_DIR_TOOLS:
             args = _replace_project_arg(rest, project, tl_dir)
 
-        if not as_json:
+        if header:
             print(f"\n--- {name} {'-' * (50 - len(name))}")
             print(f"  {TOOL_DESC[name]}")
             print(f"{'-' * 54}")
 
         log_path = os.path.join(log_dir, name + ".log") if log_dir else None
-        rc, text = run_script_captured(name, args, log_path, echo=not quiet)
-        entry = all_report.build_entry(name, TOOL_DESC[name], rc, text, log_path)
-        entries.append(entry)
-        if not as_json and entry["status"] not in (all_report.OK,):
-            print(f"\n  !! {name} exit code {rc} → {entry['status']}")
+        slots.append(("job", name, args, log_path))
+
+    entries = []
+    if echo:
+        # --verbose 逐项打原文：按 ALL_GROUP 顺序流式跑（打屏才能对着看）
+        for s in slots:
+            if s[0] == "skip":
+                entries.append(s[1])
+                continue
+            _, name, args, log_path = s
+            rc, text = run_script_captured(name, args, log_path, echo=True)
+            entry = all_report.build_entry(name, TOOL_DESC[name], rc, text, log_path)
+            entries.append(entry)
+            if header and entry["status"] not in (all_report.OK,):
+                print(f"\n  !! {name} exit code {rc} → {entry['status']}")
+    else:
+        jobs = [(s[1], s[2], s[3], False) for s in slots if s[0] == "job"]
+        outs = iter(_run_jobs(jobs))
+        for s in slots:
+            if s[0] == "skip":
+                entries.append(s[1])
+                continue
+            _, name, _args, log_path = s
+            rc, text = next(outs)
+            entry = all_report.build_entry(name, TOOL_DESC[name], rc, text, log_path)
+            entries.append(entry)
+            if header and entry["status"] not in (all_report.OK,):
+                print(f"\n  !! {name} exit code {rc} → {entry['status']}")
 
     payload = all_report.build_payload(
         entries, project=project, lang=lang, tl_dir=tl_dir,
@@ -338,28 +461,43 @@ def run_all(child_args):
 
     if as_json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
-    else:
+    elif verbose:
         print(all_report.render_text(payload))
+        print("（退出码 1 通常表示「查出了问题」，不是脚本崩溃；崩溃看 traceback）")
+    else:
+        print(all_report.render_compact(payload))
         print("（退出码 1 通常表示「查出了问题」，不是脚本崩溃；崩溃看 traceback）")
 
     return 0 if payload["summary"]["all_green"] else 1
 
 
+def _print_overview():
+    """`--help` / 无参数：先给「能做什么」的速览。
+
+    过去这里只打 usage 和一行「Ren'Py 翻译工具集」——agent 想弄清「你会什么」
+    等于白问，还得盲猜子命令名。现在开头就是能力大类 + 三个下一步入口。
+    """
+    print("Ren'Py 工具集 —— 汉化 / 质检 / 打包 / 写游戏（含线性模式）/ 玩家侧 / 排错")
+    print("")
+    print("用法: python renpy-tools-cli.py <子命令> [参数...]")
+    print("  全部子命令 + 一行描述 : python renpy-tools-cli.py list")
+    print("  一键只读体检          : python renpy-tools-cli.py all <项目> -l schinese")
+    print("  机器可读              : 任意子命令后加 --json")
+    print("  单个子命令用法        : python renpy-tools-cli.py <子命令> --help")
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
-        description="Ren'Py 翻译工具集",
+        description="Ren'Py 工具集（汉化 / 质检 / 打包 / 写游戏 / 玩家侧 / 排错）",
         usage="python renpy-tools-cli.py <命令> [参数...]",
         add_help=False,
     )
     parser.add_argument("command", nargs="?", help=argparse.SUPPRESS)
     parser.add_argument("args", nargs="*", help=argparse.SUPPRESS)
 
-    if not argv:
-        parser.print_help()
-        return 0
-    if argv[0] in ("-h", "--help"):
-        parser.print_help()
+    if not argv or argv[0] in ("-h", "--help"):
+        _print_overview()
         return 0
 
     # 命令后的所有 token 原样转发。根 argparse 不能“消费” -l/--sdk 等
@@ -367,11 +505,21 @@ def main(argv=None):
     cmd = argv[0]
     child_args = argv[1:]
 
+    # 别名：脚本文件名（check_term_lock / add_fonts / tl_check）与常见连字符写法。
+    # agent 按文件名叫是常态，一次猜不中就要多花一个往返（+ 一张全表）。
+    if cmd not in TOOL_SCRIPTS and cmd not in ("all", "list", "state",
+                                               "docs", "feedback"):
+        norm = cmd.replace("-", "_").lower()
+        if norm in TOOL_SCRIPTS:
+            cmd = norm
+        elif norm in REG.ALIASES:
+            cmd = REG.ALIASES[norm]
+
     if cmd == "list":
         if child_args:
             print("[ERROR] list 命令不接受额外参数")
             return 2
-        print("Ren'Py 翻译工具集\n")
+        print("Ren'Py 工具集 —— 汉化 / 质检 / 打包 / 写游戏（含线性模式）/ 玩家侧 / 排错\n")
         print("检查类 (只读，`all` 会跑):")
         for name in ALL_GROUP:
             print(f"  {name:14s} {TOOL_DESC[name]}")
@@ -391,7 +539,9 @@ def main(argv=None):
             if name not in grouped:
                 print(f"  {name:14s} {TOOL_DESC[name]}")
         print("\n批量: python renpy-tools-cli.py all <项目目录> -l <语言>")
+        print("      默认只打结论 + 证据行（完整原文落 <项目>/.cache/audit/）；-v/--verbose 打每项检查原文")
         print("机器可读: 上面这条加 --json（一份汇总 + 每项日志落 <项目>/.cache/audit/）")
+        print("子命令也可按文件名叫（check_term_lock / add_fonts / tl_check 等别名自动解析）")
         print("长流程账本: python renpy-tools-cli.py state show <项目> [--json]")
         print("清单与数量: python renpy-tools-cli.py docs [--write] [--json]")
         print("踩到坑/发现误报: python renpy-tools-cli.py feedback add --kind K --tool T --symptom S")
@@ -410,10 +560,20 @@ def main(argv=None):
         return feedback.main(child_args)
 
     if cmd in TOOL_SCRIPTS:
+        if "--json" in child_args:
+            rest = _generic_json_args(cmd, child_args)
+            if rest is not None:
+                return run_checker_json(cmd, rest)
         return run_script(cmd, child_args)
 
     print(f"未知命令: {cmd}")
-    print(f"可用: {', '.join(TOOL_SCRIPTS.keys())}, all, list, state, docs, feedback")
+    candidates = list(TOOL_SCRIPTS) + list(REG.ALIASES) + ["all", "list", "state", "docs", "feedback"]
+    hits = difflib.get_close_matches(cmd, candidates, n=3, cutoff=0.5)
+    if hits:
+        print("你是不是想用: " + "  /  ".join(hits))
+        print("看全部子命令: python renpy-tools-cli.py list")
+    else:
+        print(f"可用: {', '.join(TOOL_SCRIPTS.keys())}, all, list, state, docs, feedback")
     return 2
 
 

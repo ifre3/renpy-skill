@@ -50,6 +50,38 @@ class TestCliSurface(unittest.TestCase):
         paths = [os.path.normcase(p) for p in self.cli.TOOL_SCRIPTS.values()]
         self.assertEqual(len(paths), len(set(paths)))
 
+    def test_alias_by_script_stem_resolves(self):
+        """按脚本文件名叫也行（check_term_lock / add_fonts）；连字符写法也认。"""
+        for name in ("check_term_lock", "add_fonts", "tl_check", "check-term-lock"):
+            with self.subTest(cmd=name):
+                r = _run([name, "--help"])
+                self.assertEqual(r.returncode, 0,
+                                 r.stderr.decode("utf-8", "replace")[:200])
+
+    def test_alias_table_is_derived_and_unambiguous(self):
+        cli = self.cli
+        self.assertGreater(len(cli.REG.ALIASES), 0)
+        for alias, target in cli.REG.ALIASES.items():
+            self.assertIn(target, cli.TOOL_SCRIPTS)
+            self.assertNotIn(alias, cli.TOOL_SCRIPTS)   # 别名不覆盖真名
+        # 撞名简写不登记（check_fonts→fonts 撞 setup/fonts）
+        self.assertNotEqual(cli.REG.ALIASES.get("fonts"), "fontcheck")
+        self.assertNotEqual(cli.REG.ALIASES.get("i18n"), "langcheck")
+
+    def test_unknown_command_suggests_nearest(self):
+        r = _run(["termlok"])
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("你是不是想用", out)
+        self.assertIn("termlock", out)
+        self.assertNotIn("可用:", out)     # 有近似项就不再吐全表
+
+    def test_unknown_command_far_from_anything_lists_all(self):
+        r = _run(["zzzqqq"])
+        out = r.stdout.decode("utf-8", "replace")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("可用:", out)
+
     def test_list_succeeds(self):
         r = _run(["list"])
         self.assertEqual(r.returncode, 0, r.stderr.decode("utf-8", "replace")[:300])
@@ -81,6 +113,11 @@ class TestCliSurface(unittest.TestCase):
     def test_root_help_flag(self):
         r = _run(["--help"])
         self.assertEqual(r.returncode, 0)
+        out = r.stdout.decode("utf-8", "replace")
+        # --help 要能回答「你会什么」：能力大类 + 下一步入口，不是只打 usage
+        self.assertIn("Ren'Py 工具集", out)
+        self.assertIn("list", out)
+        self.assertIn("all <", out)
 
     def test_docs_stats_and_help(self):
         """docs 是维护入口：--help 成功、统计能出、--json 是纯 JSON。"""

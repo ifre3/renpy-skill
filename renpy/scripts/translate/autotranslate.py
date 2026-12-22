@@ -219,6 +219,25 @@ def entry_key(entry):
     )
 
 
+def reuse_cache_entry(entry):
+    """缓存条目能否直接复用（status done/warn 且不是坏条目）。
+
+    - status=done 但校验不过（标签/变量丢了、空译文）→ 不复用，丢回待翻译重翻：
+      旧版校验器或手改缓存留下的坏条目，下次 translate 自愈。
+    - status=warn 是「重译后仍不合格」的刻意保留，不在本函数翻案。
+    """
+    status = entry.get("status")
+    if status not in ("done", "warn"):
+        return False
+    if status == "done":
+        trans = entry.get("trans")
+        if not isinstance(trans, str) or not trans.strip():
+            return False
+        if validate_translation(entry.get("orig", ""), trans):
+            return False
+    return True
+
+
 # ============================================================================
 # 扫描（复用 check_untranslated）
 # ============================================================================
@@ -900,6 +919,130 @@ def cmd_scan(args):
 # ----------------------------------------------------------------------------
 
 
+def _translate_batch(cfg, system_prompt, batch, glossary, batch_no, total_batches):
+    """翻译一批：占位词保护 → 请求（重试） → 解析 → 校验 → 校验失败重译。
+
+    只在内存里算结果：不碰 cache、不写盘、不 sleep —— 串行与 --workers 并发
+    共用本函数。缓存合并、写盘与进度打印由 cmd_translate 在主线程做。
+    返回 dict：entries / success / repaired / warned / failed / summary / last_err。
+    """
+    batch_protected = []
+    batch_maps = []
+    for i, e in enumerate(batch):
+        protected, pmap = protect_rpy_tags(e["orig"])
+        protected = apply_glossary(protected, glossary)
+        batch_protected.append({"id": i, "text": protected})
+        batch_maps.append(pmap)
+    user_json = json.dumps(batch_protected, ensure_ascii=False)
+
+    results = None
+    last_err = ""
+    for attempt in range(cfg["max_retries"] + 1):
+        try:
+            resp_text = call_api(cfg, system_prompt, user_json)
+            results = parse_response(resp_text, batch)
+            break
+        except requests.exceptions.HTTPError as e:
+            status = e.response.status_code
+            body = ""
+            try:
+                body = e.response.text[:200]
+            except Exception:
+                pass
+            last_err = f"HTTP {status}" + (f": {body}" if body else "")
+            if status == 429:
+                wait = 5 * (attempt + 1)
+                print(f"  [批 {batch_no}/{total_batches}] 429 限流，等 {wait}s")
+                time.sleep(wait)
+                continue
+            if 400 <= status < 500 and status not in (408, 409, 425):
+                print(f"  [批 {batch_no}/{total_batches}] {last_err}（不可重试）")
+                break
+            wait = 2**attempt
+            print(f"  [批 {batch_no}/{total_batches}] {last_err}，{wait}s 后重试")
+            time.sleep(wait)
+        except (requests.exceptions.RequestException, ValueError, KeyError) as e:
+            last_err = str(e)[:120]
+            wait = 2**attempt
+            print(f"  [批 {batch_no}/{total_batches}] {last_err}，{wait}s 后重试")
+            time.sleep(wait)
+
+    if results is None:
+        entries = [
+            {
+                "file": e["file"],
+                "line": e["line"],
+                "type": e["type"],
+                "orig": e["orig"],
+                "trans": None,
+                "status": "failed",
+                "error": last_err,
+            }
+            for e in batch
+        ]
+        return {
+            "entries": entries,
+            "success": 0,
+            "repaired": 0,
+            "warned": 0,
+            "failed": len(batch),
+            "summary": [],
+            "last_err": last_err,
+        }
+
+    entries = []
+    batch_summary = []
+    success = repaired = warned = 0
+    for idx, (entry, trans) in enumerate(results):
+        pmap = batch_maps[idx]
+        raw = trans
+        restored = restore_rpy_tags(raw, pmap) if raw else raw
+        issues = validate_translation(entry["orig"], restored)
+        attempted = 0
+        if issues and restored and cfg["verify_retries"] > 0:
+            raw, restored, issues, attempted = repair_entry(
+                cfg,
+                system_prompt,
+                entry,
+                batch_protected[idx]["text"],
+                pmap,
+                raw,
+                issues,
+            )
+            if not issues:
+                repaired += 1
+        status = "done" if not issues else "warn"
+        if issues:
+            warned += 1
+            suffix = f"（重译 {attempted} 次仍不合格）" if attempted else ""
+            batch_summary.append(
+                f"    [WARN{suffix}] {entry['file']}:{entry['line']} {issues}"
+            )
+        else:
+            success += 1
+        cache_entry = {
+            "file": entry["file"],
+            "line": entry["line"],
+            "type": entry["type"],
+            "orig": entry["orig"],
+            "trans": restored,
+            "status": status,
+        }
+        if entry.get("char"):
+            cache_entry["char"] = entry["char"]
+        entries.append(cache_entry)
+
+    return {
+        "entries": entries,
+        "success": success,
+        "repaired": repaired,
+        "warned": warned,
+        "failed": 0,
+        "summary": batch_summary,
+        "last_err": last_err,
+    }
+
+
 def cmd_translate(args):
     tl_dir = args.tl_dir
     if not os.path.isdir(tl_dir):
@@ -936,9 +1079,16 @@ def cmd_translate(args):
     cache = load_cache(tl_dir)
     cache["model"] = cfg["model"]
     cache["api_url"] = cfg["api_url"]
-    done_keys = {
-        entry_key(e) for e in cache["entries"] if e.get("status") in ("done", "warn")
-    }
+    done_keys = {entry_key(e) for e in cache["entries"] if reuse_cache_entry(e)}
+    healing = [
+        e for e in cache["entries"]
+        if e.get("status") == "done" and not reuse_cache_entry(e)
+    ]
+    if healing:
+        print(
+            f"缓存自愈: {len(healing)} 条 done 条目校验不过（标签/变量丢或空译文），"
+            "丢回待翻译重翻"
+        )
 
     # warn 也属于已完成翻译：再次请求 API 只会重复写缓存。警告条目仍会在
     # apply 前保留给用户检查，但不会被自动重翻。
@@ -963,128 +1113,59 @@ def cmd_translate(args):
     failed = 0
     warned = 0
     repaired = 0
-    batch_no = 0
     t_start = time.time()
+    workers = max(1, int(getattr(args, "workers", 1) or 1))
 
-    for batch in batches:
-        batch_no += 1
-        # 构造请求 JSON（占位词保护 + 术语表预替换）
-        batch_protected = []
-        batch_maps = []
-        for i, e in enumerate(batch):
-            protected, pmap = protect_rpy_tags(e["orig"])
-            protected = apply_glossary(protected, glossary)
-            batch_protected.append({"id": i, "text": protected})
-            batch_maps.append(pmap)
-        user_json = json.dumps(batch_protected, ensure_ascii=False)
-
-        # 重试
-        results = None
-        last_err = ""
-        for attempt in range(cfg["max_retries"] + 1):
-            try:
-                resp_text = call_api(cfg, system_prompt, user_json)
-                results = parse_response(resp_text, batch)
-                break
-            except requests.exceptions.HTTPError as e:
-                status = e.response.status_code
-                body = ""
-                try:
-                    body = e.response.text[:200]
-                except Exception:
-                    pass
-                last_err = f"HTTP {status}" + (f": {body}" if body else "")
-
-                if status == 429:
-                    wait = 5 * (attempt + 1)
-                    print(f"  [批 {batch_no}/{total_batches}] 429 限流，等 {wait}s")
-                    time.sleep(wait)
-                    continue
-                if 400 <= status < 500 and status not in (408, 409, 425):
-                    print(f"  [批 {batch_no}/{total_batches}] {last_err}（不可重试）")
-                    break
-                wait = 2**attempt
-                print(f"  [批 {batch_no}/{total_batches}] {last_err}，{wait}s 后重试")
-                time.sleep(wait)
-            except (requests.exceptions.RequestException, ValueError, KeyError) as e:
-                last_err = str(e)[:120]
-                wait = 2**attempt
-                print(f"  [批 {batch_no}/{total_batches}] {last_err}，{wait}s 后重试")
-                time.sleep(wait)
-
-        if results is None:
-            failed += len(batch)
-            for entry in batch:
-                cache["entries"].append(
-                    {
-                        "file": entry["file"],
-                        "line": entry["line"],
-                        "type": entry["type"],
-                        "orig": entry["orig"],
-                        "trans": None,
-                        "status": "failed",
-                        "error": last_err,
-                    }
-                )
+    def _report(res, batch_no, batch_len):
+        if res["failed"]:
             print(
-                f"  [批 {batch_no}/{total_batches}] ✗ 失败 ({len(batch)} 条): {last_err}"
+                f"  [批 {batch_no}/{total_batches}] ✗ 失败 ({batch_len} 条): "
+                f"{res['last_err']}"
             )
-            save_cache(tl_dir, cache)
-            time.sleep(cfg["batch_interval_sec"])
-            continue
-
-        # 处理本批结果（占位词还原 + 校验 + 校验失败重译）
-        batch_summary = []
-        for idx, (entry, trans) in enumerate(results):
-            pmap = batch_maps[idx]
-            raw = trans
-            restored = restore_rpy_tags(raw, pmap) if raw else raw
-            issues = validate_translation(entry["orig"], restored)
-            attempted = 0
-            if issues and restored and cfg["verify_retries"] > 0:
-                raw, restored, issues, attempted = repair_entry(
-                    cfg,
-                    system_prompt,
-                    entry,
-                    batch_protected[idx]["text"],
-                    pmap,
-                    raw,
-                    issues,
-                )
-                if not issues:
-                    repaired += 1
-            status = "done" if not issues else "warn"
-            if issues:
-                warned += 1
-                suffix = f"（重译 {attempted} 次仍不合格）" if attempted else ""
-                batch_summary.append(
-                    f"    [WARN{suffix}] {entry['file']}:{entry['line']} {issues}"
-                )
-            else:
-                success += 1
-            cache_entry = {
-                "file": entry["file"],
-                "line": entry["line"],
-                "type": entry["type"],
-                "orig": entry["orig"],
-                "trans": restored,
-                "status": status,
-            }
-            if entry.get("char"):
-                cache_entry["char"] = entry["char"]
-            cache["entries"].append(cache_entry)
-
+            return
         elapsed = time.time() - t_start
         print(
-            f"  [批 {batch_no}/{total_batches}] ✓ {len(batch)} 条  累计 "
+            f"  [批 {batch_no}/{total_batches}] ✓ {batch_len} 条  累计 "
             f"{success} 成功 / {repaired} 重译修复 / {warned} 警告 / "
             f"{failed} 失败  ({elapsed:.0f}s)"
         )
-        for line in batch_summary:
+        for line in res["summary"]:
             print(line)
 
-        save_cache(tl_dir, cache)
-        time.sleep(cfg["batch_interval_sec"])
+    def _commit(res):
+        nonlocal success, failed, warned, repaired
+        success += res["success"]
+        repaired += res["repaired"]
+        warned += res["warned"]
+        failed += res["failed"]
+        cache["entries"].extend(res["entries"])
+
+    if workers > 1 and len(batches) > 1:
+        # --workers: 请求/解析/校验/重译都在工作线程里跑；缓存合并与写盘仍在
+        # 主线程串行（save_cache 只由主线程调用），所以缓存文件不会并发写坏。
+        # 并发时不 sleep 批间隔（并发度本身就是速率控制）。
+        from concurrent.futures import ThreadPoolExecutor
+
+        print(f"并发: {workers} 路（缓存合并与写盘仍在主线程）")
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [
+                pool.submit(_translate_batch, cfg, system_prompt, batch, glossary,
+                            i + 1, total_batches)
+                for i, batch in enumerate(batches)
+            ]
+            for i, fut in enumerate(futures):
+                res = fut.result()
+                _commit(res)
+                _report(res, i + 1, len(batches[i]))
+                save_cache(tl_dir, cache)
+    else:
+        for i, batch in enumerate(batches):
+            res = _translate_batch(cfg, system_prompt, batch, glossary,
+                                   i + 1, total_batches)
+            _commit(res)
+            _report(res, i + 1, len(batch))
+            save_cache(tl_dir, cache)
+            time.sleep(cfg["batch_interval_sec"])
 
     elapsed = time.time() - t_start
     print()
@@ -1393,9 +1474,7 @@ def cmd_status(args):
     failed_count = sum(1 for e in cache["entries"] if e.get("status") == "failed")
 
     # 已完成但已写回检测：与 pending 取交集判断还剩多少
-    done_keys = {
-        entry_key(e) for e in cache["entries"] if e.get("status") in ("done", "warn")
-    }
+    done_keys = {entry_key(e) for e in cache["entries"] if reuse_cache_entry(e)}
     remaining = [e for e in pending if entry_key(e) not in done_keys]
 
     print(f"扫描: {len(pending)} 待翻译 ({len(by_file)} 文件)")
@@ -1494,6 +1573,14 @@ API key:
         help="校验失败后把 issues 反馈给模型重译该条的最大次数（默认 1，0 关闭）",
     )
     p_trans.add_argument("--retry-failed", action="store_true", help="只重试失败的条目")
+    p_trans.add_argument(
+        "--workers",
+        type=int,
+        default=1,
+        metavar="N",
+        help="并发批数（默认 1 = 串行；本地端点可开 4 路。请求/校验/重译并发，"
+             "缓存合并与写盘仍在主线程；并发时不 sleep 批间隔）",
+    )
     p_trans.set_defaults(func=cmd_translate)
 
     p_apply = sub.add_parser("apply", help="把缓存写回 .rpy")

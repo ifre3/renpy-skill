@@ -844,6 +844,40 @@ class TestHardPreserve(unittest.TestCase):
         self.assertEqual(hard, [])
 
 
+class TestLangFlagAliases(unittest.TestCase):
+    """`-l` / `--language` / `--lang` 三个写法指同一目标语言。
+
+    2026-12-20 之前 `-l/--language` 落在 `dest="lang2"` 上不参与逻辑，
+    `all <项目> -l japanese` 透传过来会被静默忽略——tlcheck 拿默认 schinese
+    去找 tl 目录，报「找不到 tl/schinese」。
+    """
+
+    def _proj(self, lang):
+        d = Path(tempfile.mkdtemp())
+        tl = d / "game" / "tl" / lang
+        tl.mkdir(parents=True)
+        (tl / "a.rpy").write_text(
+            'translate %s a_1:\n\n    # "Hello."\n    "你好。"\n' % lang,
+            encoding="utf-8",
+        )
+        return d
+
+    def test_dash_l_selects_target_language(self):
+        d = self._proj("japanese")
+        with self.assertRaises(SystemExit) as cm:
+            _main([str(d / "game"), "-l", "japanese"])
+        self.assertEqual(cm.exception.code, 0)
+
+    def test_all_three_spellings_agree(self):
+        d = self._proj("japanese")
+        codes = []
+        for flag in ("-l", "--language", "--lang"):
+            with self.assertRaises(SystemExit) as cm:
+                _main([str(d / "game"), flag, "japanese"])
+            codes.append(cm.exception.code)
+        self.assertEqual(codes, [0, 0, 0])
+
+
 def _main(argv):
     old = sys.argv
     sys.argv = ["tl_check.py"] + argv

@@ -100,3 +100,4 @@
 | MTool | GUI（付费订阅），跨 18 引擎 | 实时翻译/注入 + 变量编辑器 | 2026-10-22 发版（Ren'Py 插件先行版 336MB） | 玩家向；分句切割损害质量（LinguaGacha 文档），skill 润色管线不截断长句即针对同类问题 |
 | RenpyThief / LunaTranslator / GalTransl / Sakura | GUI | OCR/注入式实时翻译、补丁制作、VN 专用 LLM | 均活跃（2026-09/10） | 外挂汉化生态，与内嵌补丁流程互补 |
 | Ren'Py 官方（SDK） | CLI + Launcher | lint / translate / 打包 / Automated Testing（8.5 起）；8.6 起 SDL3、测试跑完即退 | 8.6.2（2026-11） | skill 的 lint/打包/翻译导出走官方能力；8.5↔8.6 行为差异与版本对锁见 [sdk_config.md](sdk_config.md) |
+| GenPy（genpy.org，闭源商业） | GUI（云端 + 桌面，免费档 + 付费额度） | 一体化 VN 创作工作室：故事视图/演出编辑器/屏幕编辑器/插件/项目校验/导出 | 官网 2026 GenPy 3（活跃） | **人类向 GUI，无 CLI/API 文档 → AI 驱动不了，不纳入 skill 工具链**；产出即标准 Ren'Py 项目（`.genpy` 只是编辑器元数据可忽略）→ 用户拿它做的项目，汉化/质检/打包流程直接可用。未实测 |

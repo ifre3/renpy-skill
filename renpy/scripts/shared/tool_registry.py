@@ -146,6 +146,43 @@ CHECKER_NAMES = (
 _CHECKER_CACHE = {}
 
 
+def _build_aliases():
+    """子命令别名：脚本文件名（stem）与去掉前缀后的简写 → 注册子命令名。
+
+    读者是 agent，「按文件名叫」是常态（check_term_lock / add_fonts / tl_check）。
+    别名从 TOOL_SCRIPTS 的路径派生，不另维护一张表——新增脚本自动带上。
+    有歧义的简写不登记（check_fonts→fonts 撞 setup 的 fonts；check_i18n→i18n 撞
+    setup 的 i18n），宁可不猜。
+    """
+    cand = {}
+    ambiguous = set()
+    for name, rel in TOOL_SCRIPTS.items():
+        stem = os.path.splitext(os.path.basename(rel))[0]
+        keys = [stem]
+        for pref in ("check_", "setup_", "fix_", "add_", "patch_"):
+            if stem.startswith(pref) and len(stem) > len(pref):
+                keys.append(stem[len(pref):])
+        for k in keys:
+            if k in TOOL_SCRIPTS:
+                continue
+            if k in cand and cand[k] != name:
+                ambiguous.add(k)
+            else:
+                cand[k] = name
+    return {k: v for k, v in cand.items() if k not in ambiguous}
+
+
+#: 别名表（由脚本文件名派生，见 _build_aliases）
+ALIASES = _build_aliases()
+
+#: 自带 `--json` 语义的注册子命令：门面原样透传，不再包装。
+#: - flag 型：`linear lint ... --json` 打自己的 JSON
+#: - path 型：`charname --json out.json` / `payloadscan --json out.json` /
+#:   `tlaudit --json out.json` 是导出路径；不带路径时门面接管（见 CLI）
+NATIVE_JSON_FLAG = {"linear"}
+NATIVE_JSON_PATH = {"charname", "payloadscan", "tlaudit"}
+
+
 def script_path(name):
     """子命令名 → 绝对路径。"""
     return os.path.join(TOOLS_DIR, TOOL_SCRIPTS[name])

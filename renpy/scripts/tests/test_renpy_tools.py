@@ -490,6 +490,61 @@ class TestValidateTranslation(unittest.TestCase):
         self.assertIn("丢失变量", issues[0])
 
 
+class TestReuseCacheEntry(unittest.TestCase):
+    """done 坏条目自愈：复用前再校验一遍（reuse_cache_entry）。"""
+
+    def test_done_valid_reused(self):
+        e = {"status": "done", "orig": "Hi [name]", "trans": "嗨 [name]"}
+        self.assertTrue(autotranslate.reuse_cache_entry(e))
+
+    def test_done_broken_tags_not_reused(self):
+        e = {"status": "done", "orig": "Hi [name]", "trans": "嗨"}
+        self.assertFalse(autotranslate.reuse_cache_entry(e))
+
+    def test_done_empty_not_reused(self):
+        e = {"status": "done", "orig": "Hi", "trans": ""}
+        self.assertFalse(autotranslate.reuse_cache_entry(e))
+
+    def test_warn_kept(self):
+        # warn 是「重译后仍不合格」的刻意保留，不在这里翻案
+        e = {"status": "warn", "orig": "Hi [name]", "trans": "嗨"}
+        self.assertTrue(autotranslate.reuse_cache_entry(e))
+
+    def test_failed_not_reused(self):
+        e = {"status": "failed", "orig": "Hi", "trans": None}
+        self.assertFalse(autotranslate.reuse_cache_entry(e))
+
+
+class TestTranslateBatchHelper(unittest.TestCase):
+    """_translate_batch：串行 / --workers 并发共用的单批函数。"""
+
+    def test_success_returns_entries_without_touching_cache(self):
+        batch = [{"file": "a.rpy", "line": 3, "type": "tb", "orig": "Hello [name]"}]
+        cfg = {"max_retries": 0, "verify_retries": 0}
+        with mock.patch.object(
+            autotranslate, "call_api",
+            return_value=json.dumps([{"id": 0, "text": "你好 [name]"}]),
+        ):
+            res = autotranslate._translate_batch(cfg, "sys", batch, [], 1, 1)
+        self.assertEqual(res["success"], 1)
+        self.assertEqual(res["failed"], 0)
+        self.assertEqual(len(res["entries"]), 1)
+        self.assertEqual(res["entries"][0]["trans"], "你好 [name]")
+        self.assertEqual(res["entries"][0]["status"], "done")
+
+    def test_translate_cli_accepts_workers_flag(self):
+        import subprocess
+
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        r = subprocess.run(
+            [sys.executable, os.path.join(_TRANSLATE, "autotranslate.py"),
+             "translate", "--help"],
+            capture_output=True, env=env,
+        )
+        self.assertEqual(r.returncode, 0)
+        self.assertIn(b"--workers", r.stdout)
+
+
 class TestEscapeForRpy(unittest.TestCase):
     def test_plain_text(self):
         self.assertEqual(autotranslate.escape_for_rpy("hello"), "hello")

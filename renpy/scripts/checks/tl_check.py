@@ -1631,14 +1631,10 @@ def print_mqm_scorecard(sc):
 def main():
     ap = argparse.ArgumentParser(description="Ren'Py 翻译文件静态质检 v3")
     ap.add_argument("path", help="项目根目录或 game 目录")
-    ap.add_argument("--lang", default=DEFAULT_LANG)
-    ap.add_argument(
-        "-l",
-        "--language",
-        dest="lang2",
-        default=None,
-        help="兼容 all 透传（--lang 已覆盖；不参与逻辑）",
-    )
+    # -l/--language/--lang 同一个目标：all 按统一写法透传 `-l <lang>`，
+    # 2026-12-20 前这两项收到 lang2 里不参与逻辑——`all <项目> -l japanese`
+    # 会静默改用默认 schinese 去找 tl，日/韩项目直接报「找不到 tl/schinese」。
+    ap.add_argument("--lang", "-l", "--language", dest="lang", default=DEFAULT_LANG)
     ap.add_argument(
         "--fix",
         action="store_true",

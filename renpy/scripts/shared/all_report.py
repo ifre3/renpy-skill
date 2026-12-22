@@ -152,9 +152,58 @@ def build_entry(name, summary, rc, text, log_path=None):
         "counts": parsed["counts"],
         "headline": parsed["headline"],
     }
+    ev = evidence(text)
+    if ev:
+        entry["evidence"] = ev
     if log_path:
         entry["log"] = log_path
     return entry
+
+
+#: 能定位到「文件:行」的行（tlcheck / integrity / typography 等）
+_RE_FILELINE = re.compile(r"[\w.\-/\\]+\.(?:rpy|rpyc|csv|json|txt|md|py):\d+")
+
+
+def evidence(text, limit=3, width=140):
+    """从检查器原文里挑最多 limit 条「能定位问题」的短行。
+
+    启发式挑行，**不改判据**：只认带坐标的行（`file.rpy:12:`）、`!!` 打头的
+    明细行（auto/button 的 `!! L 4 a.rpy "Hello"`）、`⚠️` 提示行（fontcheck /
+    langcheck）、`<-` 来源行（charname）。挑不到就返回空列表——宁可缺，不可编。
+
+    默认档（不带 --verbose）用它把 19 份报告压成「每项最多 3 行」——完整原文
+    仍在日志文件里，需要时按 log 字段去读。
+    """
+    out = []
+    seen = set()
+    for raw in text.splitlines():
+        line = raw.strip()
+        if len(line) < 4:
+            continue
+        if set(line) <= set("=-─ \t"):
+            continue
+        if line.startswith("--- ") or line.startswith("== ["):
+            continue
+        if line.startswith("→") or line.startswith("->"):
+            continue
+        hit = (
+            bool(_RE_FILELINE.search(line))
+            or line.startswith("!!")
+            or line.startswith("[!!]")
+            or "⚠" in line
+            or " <- " in line
+        )
+        if not hit:
+            continue
+        if len(line) > width:
+            line = line[:width - 1] + "…"
+        if line in seen:
+            continue
+        seen.add(line)
+        out.append(line)
+        if len(out) >= limit:
+            break
+    return out
 
 
 def summarize(entries):
@@ -217,8 +266,68 @@ def build_payload(entries, project=None, lang=None, tl_dir=None,
     return payload
 
 
+def render_compact(payload):
+    """默认档（`all` 不带 --verbose）：只有结论 + 能定位的证据行，不打全部原文。
+
+    过去的默认是「19 份检查原文原样打屏」——最小项目就 12k 字符，agent 还得
+    自己从 12k 里找哪几行算结论。现在默认只给：非 ok 项的一行结论 + 最多
+    3 条证据行 + 下一步；完整原文在日志目录里（或加 --verbose 当场重放）。
+    """
+    s = payload["summary"]
+    lines = []
+    head = []
+    if payload.get("lang"):
+        head.append(f"lang={payload['lang']}")
+    if payload.get("tl_dir"):
+        head.append(f"tl={payload['tl_dir']}")
+    if head:
+        lines.append("ALL 体检  " + "  ".join(head))
+    bad = [e for e in payload["checks"] if e["status"] in (ISSUES, CRASH, ERROR)]
+    for e in bad:
+        bits = [f'[{e["status"]}] {e["name"]:11s}']
+        c = e.get("counts") or {}
+        if c.get("issue_total") is not None:
+            bits.append(f'共 {c["issue_total"]} 处')
+        elif c.get("untranslated") is not None:
+            bits.append(f'未翻 {c["untranslated"]} 条')
+        if e.get("headline"):
+            bits.append("— " + e["headline"])
+        lines.append(" ".join(bits))
+        head_txt = (e.get("headline") or "").strip()
+        for ev in e.get("evidence", ()):
+            if ev.strip() == head_txt:
+                continue          # 已作结论行打过，不重复
+            lines.append("    " + ev)
+    skipped = [e["name"] for e in payload["checks"] if e["status"] == SKIP]
+    if skipped:
+        lines.append("[skip] " + ", ".join(skipped))
+
+    lines.append("")
+    lines.append(
+        "汇总: 通过 {ok} / 有问题 {issues} / 崩溃 {crash} / 错误 {error} / 跳过 {skip}"
+        .format(ok=s[OK], issues=s[ISSUES], crash=s[CRASH],
+                error=s[ERROR], skip=s[SKIP])
+    )
+    extra = []
+    if s.get("total") is not None:
+        extra.append(f"共 {s['total']} 项")
+    if payload.get("elapsed_sec") is not None:
+        extra.append(f"用时 {payload['elapsed_sec']}s")
+    if extra:
+        lines[-1] += "（" + " · ".join(extra) + "）"
+    if payload.get("log_dir"):
+        lines.append(f"完整原文: {payload['log_dir']}/<name>.log（加 -v/--verbose 也可当场打印）")
+    else:
+        lines.append("完整原文: 加 -v/--verbose 打印每项检查原文")
+    if payload["next_actions"]:
+        lines.append("下一步:")
+        for a in payload["next_actions"]:
+            lines.append("  " + a)
+    return "\n".join(lines)
+
+
 def render_text(payload):
-    """人看的紧凑汇总（--json 关闭时的结尾块）。"""
+    """人看的紧凑汇总（--verbose 模式 / --json 关闭时的结尾块）。"""
     s = payload["summary"]
     lines = ["", "=" * 60, "  汇总", "=" * 60]
     lines.append(

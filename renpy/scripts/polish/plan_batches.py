@@ -42,7 +42,7 @@ polish_state.json 维护批次状态」，但没有任何脚本产出它们—�
 产出（都在 ``-o`` 目录）：
 
 - ``batch_NNN.json``      —— 锚点齐全，可直接进 merge_polish / apply
-- ``batch_NNN.prompt.md`` —— 每批自带角色表、禁改清单、术语表指向 + 连续剧本
+- ``batch_NNN.prompt.md`` —— 每批自带角色表、禁改清单、术语表指向（xlsx 术语表时只注入本批命中的术语）+ 连续剧本
 - ``polish_state.json``   —— 批次号 / file 范围 / 行数 / consumed，跨会话续跑
 - ``control_001.json`` / ``control_001.prompt.md`` —— 可选控制样本（--control-sample），
   从候选同文件的非候选行里抽 N 条，用于对比改动率、估筛行漏检率；不进 batches 账本
@@ -530,10 +530,60 @@ def read_style_card(path):
     return text
 
 
+def load_glossary_pairs(glossary_path):
+    """读术语表为 [(原文, 译文)]，供「本批命中术语」注入用。
+
+    只认 AiNiee 三栏 xlsx（make_glossary.py 产物：原文|译文|备注，第 1 行表头）。
+    文件不是 .xlsx、openpyxl 缺失或读失败都返回 []——调用方退回「指向术语表文件」
+    的老行为，不因术语表不可读而中断切批。
+    """
+    if not glossary_path or not str(glossary_path).lower().endswith(".xlsx"):
+        return []
+    try:
+        from openpyxl import load_workbook
+    except Exception:
+        return []
+    try:
+        wb = load_workbook(glossary_path, read_only=True, data_only=True)
+        ws = wb.active
+        pairs = []
+        for row in ws.iter_rows(min_row=2, values_only=True):
+            if not row or not row[0]:
+                continue
+            src = str(row[0]).strip()
+            dst = str(row[1]).strip() if len(row) > 1 and row[1] else ""
+            if src:
+                pairs.append((src, dst if dst and dst != src else ""))
+        wb.close()
+        return pairs
+    except Exception:
+        return []
+
+
+def glossary_hits_for_items(pairs, items, limit=None):
+    """本批命中的术语：原词出现在 orig 或译名出现在 trans。
+
+    长词才算（ASCII 原词 ≥ 3 字符且按词界匹配，中文译名 ≥ 2 字符），避开 "a"/"I"
+    这类短词命中一片。只用于提示词「本批先看这些」，不是判定；不全也不判错。
+    """
+    blob = "\n".join((e.get("orig") or "") + "\n" + (e.get("trans") or "") for e in items)
+    hits = []
+    for src, dst in pairs:
+        found = bool(len(src) >= 3 and re.search(
+            r"(?<![A-Za-z])" + re.escape(src) + r"(?![A-Za-z])", blob))
+        if not found and dst and len(dst) >= 2 and dst in blob:
+            found = True
+        if found:
+            hits.append((src, dst or src))
+    if limit is not None and len(hits) > limit:
+        hits = hits[:limit]
+    return hits
+
+
 def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
                   glossary_hint, context_hint=None, allow=frozenset(),
                   tl_hint=None, intensity="normal", control=False,
-                  style_card=None):
+                  style_card=None, glossary_hits=None):
     """生成一批的提示词：AI 拿到就能直接开工，不用再去翻流程文档。
 
     2026-10-18 从"机翻矫正表"改为"连续剧本审稿"。旧版把每行渲染成
@@ -681,7 +731,15 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
         lines.append("")
     if glossary_hint:
         lines.append("## 术语一致性")
-        lines.append(f"润色前先读 {glossary_hint} 的「专有名词」章；")
+        if glossary_hits:
+            # 只发本批命中的术语（省 AI 读整份术语表的 token）；命中不到的用提示
+            # 语兜底——「未列出不代表不存在」，遇新专名再查正本。
+            lines.append("本批正文命中的术语（按原词/译名从术语表匹配，命中的照此用）：")
+            for src, dst in glossary_hits:
+                lines.append(f"- {src} → {dst}")
+            lines.append(f"未列出的不代表不存在；本批遇到新专名再查 `{glossary_hint}` 正本。")
+        else:
+            lines.append(f"润色前先读 {glossary_hint} 的「专有名词」章；")
         lines.append("本批改了人名/专名时，把新术语记下来回写进去。\n")
     lines.append("## 输出格式")
     lines.append("只给 `fixes.json` 的内容——一个 JSON 对象，键是 `file:line`，"
@@ -895,6 +953,11 @@ def main():
         else:
             print(f"术语表: {glossary_hint}")
 
+    # 本批命中术语（只发本批用到的条目；术语表不可读时为 []，退回旧行为）
+    glossary_pairs = load_glossary_pairs(glossary_hint) if glossary_hint else []
+    if glossary_pairs:
+        print(f"术语表可读: {len(glossary_pairs)} 条（每批只注入命中的）")
+
     # ── 风格卡：显式 --style 优先，否则探测 <项目根>/.cache/style.md ──
     # 风格卡决定「本项目该口语到什么程度」，比术语表更影响口吻：缺少它时，
     # 「语域跟随角色」只能靠模型从上下文自己认说话人（教授也会被改成学生腔）。
@@ -955,11 +1018,13 @@ def main():
 
         files = sorted({e["file"] for e in items})
         level, intensity_diag = classify_intensity(items)
+        hits = glossary_hits_for_items(glossary_pairs, items)
         (out / f"{stem}.prompt.md").write_text(
             render_prompt(no, items, scenes, split, chars, prev_terms,
                           glossary_hint, context_hint, allow,
                           tl_hint=str(args.tl) if args.tl else None,
-                          intensity=level, style_card=style_card),
+                          intensity=level, style_card=style_card,
+                          glossary_hits=hits or None),
             encoding="utf-8")
 
         state.setdefault("batches", []).append({

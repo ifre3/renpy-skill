@@ -1,7 +1,7 @@
 ---
 name: renpy
-version: 1.0.0
-description: "Ren'Py 视觉小说技能：汉化翻译、润色质检、术语锁、字体补字、打包分发、解包存档、写游戏与排错。要汉化 galgame、修字体方块、打包 APK、解包 rpa 或给游戏加画廊时用它。Ren'Py localization / VN translation."
+version: 1.1.0
+description: "Ren'Py 视觉小说技能：汉化翻译、润色质检、术语锁、字体补字、打包分发、解包存档、写游戏（含线性模式）与排错。要汉化 galgame、修字体方块、给沙盒游戏加线性模式、打包 APK、解包 rpa 或给游戏加画廊时用它。Ren'Py localization / VN translation."
 # 主线面向 ≥8.0。7.x 发行版也能用：旧引擎有专门路径（见「注意事项·旧引擎发行版」，
 # references/tools_boundaries.md 的引擎版本经验整节是 7.4.8 实测结论），但 lint
 # 结果不可信——新 SDK 会把 7.x 的非法 config 当合法掩盖崩溃。
@@ -17,12 +17,23 @@ metadata:
 
 统一 CLI 入口：`python scripts/renpy-tools-cli.py <子命令> <项目路径>`（`list` 看全部）。
 
+## 能力总览（用户问「你会 Ren'Py 什么」→ 照这几行答）
+
+- **汉化**：术语表 → 翻译 → 质检 → 润色 → 收尾验收（覆盖对照 / 术语锁 / 名字栏 / 图片文字 / 无源码 strings 法）
+- **体检质检**：`all` 一键只读体检；`tlcheck` 三级质检（`--fix` / `--score`）、`fontcheck`、`langcheck`、`termlock`、`analyze`、`payloadscan`
+- **写游戏**：从零创作 / 剧本转 .rpy / 画廊·养成数值·设置项 / 字号排版 / 线性模式改造（`linear`）
+- **打包分发**：Windows / APK / Web（`scripts/sdk/cli.py` 方法）、资源压缩
+- **玩家侧**：解包·反编译、改存档、解锁 CG、攻略（攻略工具在本机 `cache/`，不随包）
+- **排错**：崩溃判读、旧引擎发行版验证、SDK 配置、跨平台
+
+> 细项看下面主表，或 `renpy-tools-cli.py list`。
+
 ## 你说 → 它做
 
 | 你说 | 它做 |
 |------|------|
 | 检查代码有没有问题 | `cli.lint` 语法检查 |
-| 项目体检 / 闪退 / 缺句 / 名字是英文 | `renpy-tools-cli.py all <项目> -l schinese`（全部只读检查，退出码 1 = 查出问题而非崩溃）。加 `--json` 出机器可读汇总（`summary`/`counts`/`next_actions`，正文落 `.cache/audit/`）。详解见 [scripts/README.md](scripts/README.md) |
+| 项目体检 / 闪退 / 缺句 / 名字是英文 | `renpy-tools-cli.py all <项目> -l schinese`（全部只读检查，退出码 1 = 查出问题而非崩溃）。默认只打结论 + 最多 3 条证据行（完整原文落 .cache/audit/，-v/--verbose 才打每项检查原文）。加 `--json` 出机器可读汇总（`summary`/`counts`/`next_actions`）。详解见 [scripts/README.md](scripts/README.md) |
 | 多语言链路 / 语言切换通不通 | `langcheck`（check_i18n 只读测试） |
 | 字体接没接对 / 切语言会不会方块 | `fontcheck`（check_fonts 只读测试） |
 | tl 翻译文件质检 / 译文插入变量导致崩溃 | `tlcheck`（`checks/tl_check.py`，三级报告 + `--fix`；`--stale` 查源文改动后的孤儿块；`--score` 出 MQM 质量记分卡；**分级细则唯一完整出处** = [references/tl_check.md](references/tl_check.md)） |
@@ -84,7 +95,7 @@ metadata:
 
 | 任务 | 必跑 | 过线信号 | 只能人看 |
 |------|------|----------|----------|
-| 汉化 | `all <项目> -l <lang>` → `tlcoverage` → `termlock` | rc=0；coverage 无缺口；termlock 无 LEAK/DRIFT/MIXED | 开场、设置、错误提示、存档确认的观感 |
+| 汉化 | `all <项目> -l <lang>` → `tlcoverage` → `termlock` →（有 SDK）`cli.translate(..., count=True)` + `cli.compile` | rc=0；coverage 无缺口；termlock 无 LEAK/DRIFT/MIXED；`count` 报 0 missing dialogue、0 missing string；compile 零错（rpyc-only 项目别跑 compile） | 开场、设置、错误提示、存档确认的观感 |
 | 润色 | 筛行器全库重跑 + `tl_check` / `fmtlint` | 残留可解释；无较基线新增；抽检不 revert | 双关与笑点是否还成立 |
 | 线性模式 | `linear lint <项目> --table` | 表项齐全、无重复、完成 flag 真被置位 | 剧情连续性、单人·后宫选项位 |
 | 写游戏 / 打包 | `cli.lint`（≥8.0）或游戏自带解释器（7.x），再 `distribute` | lint 无 error；产物存在且能启动 | 美术接位、占位资产是否该换 |

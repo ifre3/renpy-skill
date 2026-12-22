@@ -169,5 +169,37 @@ class TestCompileGuard(unittest.TestCase):
         self.assertIn("--keep-orphan-rpyc", run.call_args.args[0])
 
 
+class TestTranslateCount(unittest.TestCase):
+    """translate --count：只统计缺失译文（不写文件）的 SDK 原生参数。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cli = load("sdk_cli", _CLI)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.sdk = make_fake_sdk(os.path.join(self.tmp.name, "sdk"))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_count_flag_forwarded(self):
+        cli = self.cli.RenPyCLI(sdk_path=self.sdk)
+        fake = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with mock.patch.object(cli, "_run", return_value=fake) as run:
+            cli.translate("proj", "schinese", count=True)
+        args = run.call_args.args[0]
+        self.assertIn("--count", args)
+        self.assertNotIn("--empty", args)
+        self.assertEqual(args[:3], ["proj", "translate", "schinese"])
+
+    def test_default_translate_has_no_count(self):
+        cli = self.cli.RenPyCLI(sdk_path=self.sdk)
+        fake = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with mock.patch.object(cli, "_run", return_value=fake) as run:
+            cli.translate("proj", "schinese")
+        self.assertNotIn("--count", run.call_args.args[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

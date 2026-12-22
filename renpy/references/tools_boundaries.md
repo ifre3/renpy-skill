@@ -68,3 +68,16 @@
 - **官方线性模式的另一种形态**：`gamemodelinear = True/False` 赋值 + 事件 junction 处 `if gamemodelinear == True:` 门控（FriendshipClub 式，170+ 处），入口标签常叫 `lineareventlist` / `lineareventlistchp2`。analyze 已加「模式变量赋值 / linear 开关判定 / `label linear*` / `jump linear*`」四类标记检测它；这类游戏直接用自带线性模式（开局选 Linear），**不要叠我们的 add 补丁，也不要把自带链改名 `.bak` 后另写一份**——链有缺陷就在原文件里最小修复（2026-12 教训：一行 flag 编号错位，换来一次整套替换 + 手工恢复）。
 - 旧引擎发行版验证优先用游戏自带解释器：`cd <游戏根> && lib/<平台>/python.exe <启动>.py . lint`（比本机新 SDK lint 更真实，新 SDK 会把 7.x 的非法 config 当合法）。
 - Ren'Py `[]` 插值不支持算术（`[lm_pos+1]` NameError），先 `$` 算好再传。
+
+
+## 本 skill 不保障什么（未实现清单，2026-12-21 补）
+
+> 借鉴 for-the-plot 的写法：「没写的保护，误以为有」比知道没有更糟。下列都不做，
+> 别把它们当成默认保障。
+
+- **不保证游戏能跑**：所有只读检查只能证伪，不能证明「能跑通」；要实机 / `test` 跑一段才算（实验性功能的验证口径同此）。
+- **写入后不自动编译**：写类工具落盘后不会自动跑 SDK lint / compile；终验得自己跑（≥8.0：`cli.lint` / `cli.compile`；7.x 走游戏自带解释器）。
+- **没有统一一键回滚**：`.bak` 就在被改文件旁（首次写前生成、fail-closed），回滚 = 手工换回；个别工具自带 restore（`patch_android_tablet restore`、`unify_name_translations` 回滚）。
+- **写入前不做 round-trip 校验**：不会把要写的 .rpy 回读 parse 再比对；依赖各自的前置 validate + 写后跑 `tlcheck` / `all`。
+- **没有跨工具的失败总账**：`autotranslate` 的 failed + error 写在使用者缓存里，`polish` 的待决写 `decisions_pending.md`——没有统一汇总。
+- **翻译质量没有自动判定**：MQM 打分 / 抽样仍靠人 / 模型（`audit_sample`），机器规则只做定位。
