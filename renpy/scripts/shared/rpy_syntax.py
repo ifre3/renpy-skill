@@ -27,6 +27,16 @@ _SOURCE_PATH_RE = re.compile(
     r"^(?:game|renpy)[/\\][^:]+(?:\.rpyc?|\.rpym?):\d+", re.IGNORECASE
 )
 _KEYWORD_LINE_RE = re.compile(r"^\s*(old|new)\b", re.IGNORECASE)
+_KEYWORD_PATTERNS = {
+    "old": re.compile(r"^\s*old\b", re.IGNORECASE),
+    "new": re.compile(r"^\s*new\b", re.IGNORECASE),
+}
+_TRANSLATE_LINE_RE = re.compile(r"^translate\b", re.IGNORECASE)
+_QUOTE_SEARCH_RE = re.compile(r"[\"']")
+_DQ_ESCAPE_RE = re.compile(r'[\\"]')
+_SQ_ESCAPE_RE = re.compile(r"[\\']")
+_TEXT_TAG_RE = re.compile(r"\{(/?)([A-Za-z][A-Za-z0-9_]*)(?:=[^}]*)?\}")
+_NON_NEWLINE_RE = re.compile(r"[^\r\n]")
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_]\w*")
 
 # 这些是 say/translate 语句属性，不是角色变量。
@@ -106,10 +116,12 @@ def find_string_literal(text: str) -> Optional[StringLiteral]:
     返回（``closed=False``），供诊断工具使用。
     """
     i = 0
-    while i < len(text):
-        if text[i] not in ("'", '"'):
-            i += 1
-            continue
+    n = len(text)
+    while True:
+        m_quote = _QUOTE_SEARCH_RE.search(text, i)
+        if m_quote is None:
+            return None
+        i = m_quote.start()
 
         quote_char = text[i]
         triple = text[i : i + 3] == quote_char * 3
@@ -122,19 +134,24 @@ def find_string_literal(text: str) -> Optional[StringLiteral]:
         if prefix_start < i - 2:
             prefix_start = i
 
+        escape_re = _DQ_ESCAPE_RE if quote_char == '"' else _SQ_ESCAPE_RE
         j = i + len(quote)
         closed = False
-        while j < len(text):
-            if text[j] == "\\":
-                j += 2
+        while j < n:
+            m = escape_re.search(text, j)
+            if m is None:
+                break
+            pos = m.start()
+            if text[pos] == "\\":
+                j = pos + 2
                 continue
-            if text.startswith(quote, j):
-                j += len(quote)
+            if text.startswith(quote, pos):
+                j = pos + len(quote)
                 closed = True
                 break
-            j += 1
+            j = pos + 1
         if not closed:
-            j = len(text)
+            j = n
 
         raw = text[prefix_start:j]
         value = _decode_literal(raw, quote, closed)
@@ -175,30 +192,35 @@ def _speaker_from_prefix(prefix: str) -> str:
 def _iter_text_tag_matches(text: str):
     """提取文本标签，且不把 ``{{`` 转义识别成标签。"""
     index = 0
-    tag_re = re.compile(r"\{(/?)([A-Za-z][A-Za-z0-9_]*)(?:=[^}]*)?\}")
-    while index < len(text):
-        if text[index] != "{":
-            index += 1
+    n = len(text)
+    tag_match = _TEXT_TAG_RE.match
+    while index < n:
+        pos = text.find("{", index)
+        if pos == -1:
+            return
+        if pos + 1 < n and text[pos + 1] == "{":
+            index = pos + 2
             continue
-        if index + 1 < len(text) and text[index + 1] == "{":
-            index += 2
-            continue
-        match = tag_re.match(text, index)
+        match = tag_match(text, pos)
         if match:
             yield match
             index = match.end()
         else:
-            index += 1
+            index = pos + 1
 
 
 def _mask_text_tags(text: str) -> str:
     """遮住标签本体，防止把 ``{a=[url]}`` 的参数误当成文本插值。"""
-    chars = list(text)
+    parts = []
+    last = 0
     for match in _iter_text_tag_matches(text):
-        for index in range(match.start(), match.end()):
-            if chars[index] not in "\r\n":
-                chars[index] = " "
-    return "".join(chars)
+        parts.append(text[last:match.start()])
+        parts.append(_NON_NEWLINE_RE.sub(" ", text[match.start():match.end()]))
+        last = match.end()
+    if not parts:
+        return text
+    parts.append(text[last:])
+    return "".join(parts)
 
 
 def iter_bracket_spans(text: str):
@@ -210,11 +232,12 @@ def iter_bracket_spans(text: str):
     """
     scan_text = _mask_text_tags(text)
     index = 0
-    while index < len(scan_text):
-        if scan_text[index] != "[":
-            index += 1
-            continue
-        if index + 1 < len(scan_text) and scan_text[index + 1] == "[":
+    n = len(scan_text)
+    while index < n:
+        index = scan_text.find("[", index)
+        if index == -1:
+            return
+        if index + 1 < n and scan_text[index + 1] == "[":
             index += 2
             continue
         if index > 0 and scan_text[index - 1] == "[":
@@ -291,7 +314,7 @@ def replace_literal_content(
 
 
 def _parse_keyword_line(line: str, keyword: str) -> Optional[StringLiteral]:
-    match = re.match(rf"^\s*{re.escape(keyword)}\b", line, re.IGNORECASE)
+    match = _KEYWORD_PATTERNS[keyword].match(line)
     if not match:
         return None
     literal = find_string_literal(line[match.end() :])
@@ -351,7 +374,7 @@ def parse_translation_line(line: str):
     if (
         not stripped
         or stripped.startswith("#")
-        or re.match(r"^translate\b", stripped, re.IGNORECASE)
+        or _TRANSLATE_LINE_RE.match(stripped)
         or parse_old_line(line) is not None
         or parse_new_line(line) is not None
     ):
@@ -369,7 +392,7 @@ def _is_skippable_between_pair(line: str) -> bool:
     if stripped.startswith("#"):
         # 另一个带字符串的注释是下一条原文，不能跨越。
         return parse_original_comment(line) is None
-    return bool(re.match(r"^translate\b", stripped, re.IGNORECASE))
+    return bool(_TRANSLATE_LINE_RE.match(stripped))
 
 
 def _find_new_after_old(lines: list[str], start_index: int, max_gap: int = 12):

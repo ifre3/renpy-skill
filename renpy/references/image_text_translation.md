@@ -133,4 +133,4 @@ python image_text.py gui <GAME>              # 启动本地静态服务并打开
 - `python scripts/renpy-tools-cli.py docs --write` 重生成 `scripts/INDEX.md`，
   然后 `cd scripts/tests && python -m unittest discover` + `python package.py --check`。
 
-SKILL.md 主表只在新增「意图类别」时加行（不是新增工具就加）。
+SKILL.md 场景路由表按「类别 + 场景」归并维护（不是新增一个脚本就加一行）；单工具参数与判据写在本文件，reference 索引挂 `references/README.md`。

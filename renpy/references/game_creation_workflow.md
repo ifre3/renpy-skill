@@ -84,7 +84,7 @@ python scripts/sdk/analyze.py <项目>               # label/悬空引用
 python scripts/sdk/check_assets.py --path <项目>   # 引用了不存在的资产
 ```
 
-- 关键分支用 testcase 走通（`run`/`click`/`assert eval` 写在 .rpy，`renpy.py <项目> test` 执行；跑 test 加 `SDL_VIDEODRIVER=windows`，见 SKILL.md 旧引擎条目）
+- 关键分支用 testcase 走通（`run`/`click`/`assert eval` 写在 .rpy，`renpy.py <项目> test` 执行；7.x 跑 test 加 `SDL_VIDEODRIVER=windows`，见 [sdk_config.md](sdk_config.md)）
 - 章节间跳转（`call`/`jump`）对照 analyze 输出核对，悬空引用当章清零
 
 ## 7. 打包与交付

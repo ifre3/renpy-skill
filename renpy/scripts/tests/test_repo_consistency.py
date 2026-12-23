@@ -129,31 +129,40 @@ class TestReferentialIntegrity(unittest.TestCase):
                 checked += 1
         self.assertGreater(checked, 0, "一条 .md 链接都没解析到，正则该更新了")
 
-    def test_every_reference_is_indexed_from_skill_md(self):
-        """references/ 下每个文件都必须被 SKILL.md 索引。
+    def test_every_reference_is_indexed(self):
+        """references/ 下每个文件都必须能从分类索引到达（无孤儿）。
 
-        反向也重要：SKILL.md 是唯一入口，references 里躺着一份没人知道存在的
-        知识，等于白写。
+        分层索引契约：SKILL.md 是薄入口，链接 references/README.md；
+        参考文档可以直接挂在 SKILL.md 路由表里，也可以只挂在分类索引
+        README.md 里——两者任一为即可，不再强制全部直链进 SKILL.md。
         """
         ref_dir = os.path.join(_SKILL_ROOT, "references")
         on_disk = {
             f for f in os.listdir(ref_dir)
-            if f.endswith(".md") and f != "README.md"   # README.md 是索引本体
+            if f.endswith(".md") and f != "README.md"
         }
         self.assertTrue(on_disk, "references/ 是空的？")
-        linked = {
-            os.path.basename(l)
-            for l in _md_links(_read(_SKILL_MD))
-            if l.startswith("references/")
-            and os.path.basename(l) != "README.md"
-        }
-        self.assertEqual(
-            on_disk - linked, set(),
-            f"这些 references 没被 SKILL.md 索引：{sorted(on_disk - linked)}",
+
+        skill_text = _read(_SKILL_MD)
+        self.assertIn(
+            "references/README.md",
+            skill_text.replace(os.sep, "/"),
+            "SKILL.md 必须链接分类总索引 references/README.md",
         )
+        skill_links = {
+            os.path.basename(l) for l in _md_links(skill_text)
+            if l.startswith("references/")
+        }
+        readme_links = {
+            os.path.basename(l)
+            for l in _md_links(_read(os.path.join(ref_dir, "README.md")))
+            if os.path.basename(l) != "README.md"
+        }
+        reachable = (skill_links | readme_links) - {"README.md"}
         self.assertEqual(
-            linked - on_disk, set(),
-            f"SKILL.md 索引了不存在的 references：{sorted(linked - on_disk)}",
+            on_disk - reachable, set(),
+            f"这些 references 没被 SKILL.md 或 references/README.md 索引："
+            f"{sorted(on_disk - reachable)}",
         )
 
     def test_reference_names_are_ascii_and_regular(self):

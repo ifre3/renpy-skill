@@ -1,271 +1,109 @@
 # Ren'Py 工程进阶工具速查
 
-> rpyc 反编译 / rpa 解包的工具选型、版本坑、场景命令已统一收在 [player_tools.md](player_tools.md)（rpycdec 优先，含 unrpyc 7.x–8.x 边界、8.6 未实测标记与 unrpa RPA-3.0 失败报告），本文件不再重复；反编译另可用已装的 **renpy-script-decompile** 技能。
+> rpyc 反编译 / rpa 解包的工具选型、版本坑、场景命令已统一收在 [player_tools.md](player_tools.md)，本文件不重复；反编译另可用已装的 **renpy-script-decompile** 技能。
+
+## 必要提示（先看这里）
+
+- **有源码改字体**：优先改 `gui.rpy` 的 `gui.text_font` 等 `gui.*_font` 变量（方法 1），或跑子命令 `fonts` / `fontcheck` 用内置工具接入。
+- **不改原脚本做汉化换字体**：用 `config.font_replacement_map`（方法 2），**值必须是 `(字体路径, bold, italic)` 三元组，不能写裸字符串**（lint 查不出，首次渲染必崩 `ValueError`）。**不要顺手写 `config.language = ...`**——那会锁死语言让玩家切不动语言（见 [renpy_gotchas.md](renpy_gotchas.md)）。
+- **字体放在哪**：`game/fonts/`（或翻译专用 `game/tl/<lang>/fonts/`）；`.rpy` 里写相对 `game/` 的路径如 `"fonts/NotoSansSC-Regular.otf"`。
+- **方法 2 最大盲区**：游戏自己在 say/preferences 里写了 `font persistent.xxx`（无障碍字体机制）时，它的优先级高于 translate style 覆盖，表现为「按钮正常、对白异常」；用 `check_fonts.py` 查，解法是改成按 `_preferences.language` 分支的表达式。
+- **补丁加载优先级**：`game/` 松散 `.rpy` > `.rpyc` > `.rpa` 内部文件。汉化/Mod 补丁直接放松散 `.rpy` 进 `game/` 即可，删文件即还原，不用重打包 rpa。
+- **下载/打包卡住**：SDK 不静默下载（须用户同意）；镜像与代理链接时效极短，直接看第三节精简原则，别抄网上已死的 `mirror.ghproxy.com` / `hub.fastgit.xyz`。
+
+---
 
 ## 一、字体修改完全指南
 
 ### 方法 1：最基础 — 改 gui.rpy（有源码时）
 
-直接修改 `gui.rpy` 中的字体定义：
+改 `gui.rpy` 中的字体变量（文件放 `game/fonts/`）：
 
 ```renpy
-## The font used for in-game text.
 define gui.text_font = "fonts/NotoSansSC-Regular.otf"
-## The font used for character names.
 define gui.name_text_font = "fonts/NotoSansSC-Bold.otf"
-## The font used for out-of-game text.
 define gui.interface_text_font = "fonts/NotoSansSC-Regular.otf"
-## The font used for button text.
 define gui.button_text_font = "fonts/NotoSansSC-Regular.otf"
-## The font used for choice buttons.
 define gui.choice_button_text_font = "fonts/NotoSansSC-Regular.otf"
 ```
 
-字体文件放到 `game/fonts/` 目录下。
-
 ### 方法 2：通过 translate + style 全局替换（汉化时常用）
 
-新建一个 `.rpy` 文件（如 `font_patch.rpy`）：
+新建 `game/font_patch.rpy`（无需改原脚本）。两种写法可单独或一起用：
 
 ```renpy
-## 方式一：通过 config.font_replacement_map 劫持默认字体
 init 200 python:
-    config.language = 'chinese'
-    if config.language == 'chinese':
-        config.font_replacement_map["DejaVuSans.ttf", True,  False] = ("fonts/ch.ttf", True,  False)
-        config.font_replacement_map["DejaVuSans.ttf", True,  True]  = ("fonts/ch.ttf", True,  True)
-        config.font_replacement_map["DejaVuSans.ttf", False, False] = ("fonts/ch.ttf", False, False)
+    # 方式一：config.font_replacement_map 劫持字体（键与值均为三元组！）
+    # 不要写 config.language = ...（会锁死语言，见 renpy_gotchas.md）
+    for _b in (False, True):
+        for _i in (False, True):
+            config.font_replacement_map["DejaVuSans.ttf", _b, _i] = ("fonts/ch.ttf", _b, _i)
 
-## 方式二：通过 translate block 覆盖默认 style
+# 方式二：translate block 覆盖目标语言的默认 style 与 gui 字体变量
 translate chinese style default:
     font "fonts/ch.ttf"
 
 translate chinese python:
-    gui.button_text_font     = "fonts/ch.ttf"
-    gui.glyph_font           = "fonts/ch.ttf"
-    gui.interface_text_font  = "fonts/ch.ttf"
-    gui.text_font            = "fonts/ch.ttf"
-    gui.name_text_font       = "fonts/ch.ttf"
+    gui.text_font = gui.name_text_font = gui.interface_text_font = "fonts/ch.ttf"
+    gui.button_text_font = gui.glyph_font = "fonts/ch.ttf"
 ```
 
-**原理**: `config.font_replacement_map` 可以让 Ren'Py 在加载指定字体时，无感替换成你提供的字体。适合汉化时**不修改原脚本**。
+**原理**：`font_replacement_map` 让引擎加载指定字体时无感替换成新字体，同时覆盖 style、gui 偏好和 `{font=...}` 标签；三元组后两项照抄原粗斜体标志可保留粗斜体语义。`.ttc` 极少数环境不兼容，备选 `simhei.ttf`。
 
-> ⚠️ **方法 2 的边界（AfterDark 0.26 实测踩坑）**：若游戏自己在 say/preferences 屏里
-> 写了 `font persistent.xxx`（无障碍字体机制、显示时求值），它的优先级**高于**
-> translate style/python 的覆盖——表现为「按钮正常、对白异常」。
-> `check_fonts.py` 会检测这种机制并预警；解法是把该行表达式改成语言感知：
-> `font ("Fonts/SourceHanSansLite.ttf" if _preferences.language == "schinese" else persistent.pref_text_font)`
+> ⚠️ **方法 2 的边界（AfterDark 0.26 实测）**：若游戏自己在 say/preferences 屏里写了 `font persistent.xxx`（无障碍字体机制、显示时求值），它的优先级**高于** translate style/python 覆盖——表现为「按钮正常、对白异常」。`check_fonts.py` 会检测这种机制并预警；解法是把该行表达式改成语言感知：`font ("Fonts/SourceHanSansLite.ttf" if _preferences.language == "schinese" else persistent.pref_text_font)`。
 
 ### 方法 3：语言实时切换字体（用户可选字体）
 
-```renpy
-## 在 preferences 界面中加入字体选择
-init python:
-    gui.text_font        = gui.preference("font", None)
-    gui.name_text_font   = gui.preference("font", None)
-    gui.interface_text_font = gui.preference("font", None)
+用 `gui.preference("font", None)` 绑定用户字体偏好，在 `preferences` 屏用 `gui.SetPreference("font", ...)` 切换：
 
-screen preferences():
-    ## ... 原有界面 ...
-    vbox:
-        style_prefix "check"
-        label _("字体")
-        textbutton _("默认字体") action gui.SetPreference("font", None)
-        textbutton "思源黑体"     action gui.SetPreference("font", "fonts/SourceHanSansSC-Regular.otf")
-        textbutton "霞鹜文楷"     action gui.SetPreference("font", "fonts/LXGWWenKai-Regular.ttf")
+```renpy
+init python:
+    gui.text_font = gui.name_text_font = gui.interface_text_font = gui.preference("font", None)
+# preferences 屏里：
+# textbutton _("默认字体") action gui.SetPreference("font", None)
+# textbutton "霞鹜文楷" action gui.SetPreference("font", "fonts/LXGWWenKai-Regular.ttf")
 ```
 
 ### 方法 4：语言切换时联动字体
 
+切语言时同时 `gui.SetPreference` 改字体，英文传 `None` 恢复默认：
+
 ```renpy
-## 语言 + 字体同步切换
-screen language_picker():
-    vbox:
-        textbutton "简体中文":
-            action [
-                Language("schinese"),
-                gui.SetPreference("font", "fonts/NotoSansSC-Regular.otf")
-            ]
-        textbutton "English":
-            action [
-                Language(None),
-                gui.SetPreference("font", None)
-            ]
+textbutton "简体中文" action [Language("schinese"), gui.SetPreference("font", "fonts/NotoSansSC-Regular.otf")]
+textbutton "English" action [Language(None), gui.SetPreference("font", None)]
 ```
 
 ### 字体文件放在哪
 
-```
-game/
-├── fonts/              # 推荐位置
-│   ├── NotoSansSC-Regular.otf
-│   ├── NotoSansSC-Bold.otf
-│   └── SourceSansPro-Regular.ttf
-├── tl/
-│   └── schinese/
-│       └── fonts/      # 翻译专用字体路径（方法2支持）
-│           └── 江西拙楷2.0.ttf
-```
-
-### 推荐免费 CJK 字体
-
-| 字体 | 类型 | 下载 |
-|------|------|------|
-| Noto Sans SC | 无衬线 | Google Fonts |
-| Noto Serif SC | 衬线 | Google Fonts |
-| 思源黑体 | 无衬线 | GitHub adobe-fonts |
-| 思源宋体 | 衬线 | GitHub adobe-fonts |
-| 霞鹜文楷 | 楷体 | GitHub lxgw |
-| 站酷快乐体 | 手写 | GitHub googlefonts |
+- 常规放 `game/fonts/`；翻译专用字体也可放 `game/tl/<lang>/fonts/`。代码里路径均相对 `game/` 写 `fonts/xxx.ttf`。
+- 推荐免费可商用 CJK 字体：Noto Sans/Serif SC（思源黑体/宋体同源，SIL OFL，Google Fonts / GitHub adobe-fonts）、霞鹜文楷（楷体，GitHub lxgw）。商用前核对各自协议。
 
 ### 字号与排版（字体大小范畴）
 
-字体接通后，字号/行距/说框宽度才是可读性的关键，不属于“接不接字体”的范畴，见 [typography.md](typography.md) —— 中文字号推荐表、分辨率分档、行间距配比、说框宽度/字号/每行字符数、粗斜体独立文件、多语言切换字号联动、outline 不随字号缩放。
+字号/行距/说框宽度/描边见 [typography.md](typography.md) 与 [renpy_gotchas.md](renpy_gotchas.md)「UI 微调」节。
 
 ---
 
 ## 二、RPA 与补丁投放的关键结论
 
-工具命令见 [player_tools.md](player_tools.md)，这里只留三条加载优先级结论：
+工具命令见 [player_tools.md](player_tools.md)，这里只留加载优先级结论：
 
-- Ren'Py 引擎加载时，会优先加载**非打包的文件**：`game/` 根目录下的同名 `.rpy` 覆盖 `.rpyc`，`.rpa` 内的文件优先级最低
-- 所以做汉化/Mod 补丁**无需重新打包**：直接把修改过的 `.rpy` 放进 `game/` 即可生效，删除即还原
-- 部分游戏 RPA 用自定义密钥（非默认 0xDEADBEEF），需要逆向或猜测
+- Ren'Py 加载时**松散文件优先于归档**：`game/` 下同名 `.rpy` 覆盖 `.rpyc`，`.rpa` 内文件优先级最低。
+- 做汉化/Mod 补丁**无需重新打包**：把修改的 `.rpy` 放进 `game/` 即生效，删除即还原。
+- 部分游戏 RPA 用自定义密钥（非默认 `0xDEADBEEF`），解包失败先查密钥而不是怀疑文件损坏。
 
-**版权与授权**: 反编译/解包仅供学习、汉化、合法 MOD 使用，尊重原作者权利；字体商用前检查协议（Noto/思源是 SIL OFL，可商用）。
+**授权提醒**：解包/反编译仅限已授权场景；字体商用前核对协议（Noto/思源 SIL OFL 可商用）。
 
 ---
 
-## 三、下载加速 & 国内镜像大全
+## 三、下载加速与国内镜像原则（镜像时效极短，只记入口与改法）
 
-### 3.1 Ren'Py SDK 下载
+具体第三方加速代理存活期很短，本文件不维护大段固定 URL 清单；需要时按下面原则配置：
 
-| 渠道 | 地址 | 说明 |
-|------|------|------|
-| 官网 | https://www.renpy.org/latest.html | 直连慢，推荐下面方式 |
-| renpy.cn 国内网盘汇总 | https://www.renpy.cn/thread-50-1-1.html | 蓝奏云/百度云等，更新到 2021.03 停更 |
-| GitHub Releases | https://github.com/renpy/renpy/releases | 走 ghproxy 镜像可加速 |
-
-推荐方式：从 GitHub Releases 下载，配合代理（最新稳定版以 https://www.renpy.org/release_list.html 为准，2026-12 为 8.6.2；旧版按需下 8.5.x）：
-
-```
-# 原地址
-https://github.com/renpy/renpy/releases/download/8.6.2/renpy-8.6.2-sdk.7z
-# 加速代理（当前存活实例；代理经常变动，先查聚合页 https://ghproxy.link）
-https://ghproxy.net/https://github.com/renpy/renpy/releases/download/8.6.2/renpy-8.6.2-sdk.7z
-```
-
-Ren'Py 中文文档国内直连：
-- renpy.cn 国内镜像: https://www.renpy.cn
-- Gitee (码云) 镜像: https://gitee.com/renpy
-
-### 3.2 Gradle 国内镜像（Android 打包最关键）
-
-Ren'Py 打 Android 包时会自动下载 Gradle 和 Maven 依赖。**这是最常见的卡死点**。
-
-#### 3.2.1 修改 Gradle Wrapper（下载 Gradle 本身）
-
-找到 Ren'Py Android 项目下的 `gradle/wrapper/gradle-wrapper.properties`：
-
-```properties
-# 将 distributionUrl 替换为国内镜像
-distributionUrl=https\://mirrors.cloud.tencent.com/gradle/gradle-8.4-bin.zip
-#             ^^^ 腾讯云镜像（推荐，速度快）
-```
-
-**腾讯云 Gradle 镜像**（首选）：`https://mirrors.cloud.tencent.com/gradle/`
-**阿里云 Gradle 镜像**：`https://mirrors.aliyun.com/macports/distfiles/gradle/`
-
-常用版本：
-```
-https://mirrors.cloud.tencent.com/gradle/gradle-8.4-bin.zip
-https://mirrors.cloud.tencent.com/gradle/gradle-8.0-bin.zip
-https://mirrors.cloud.tencent.com/gradle/gradle-7.6.1-bin.zip
-```
-
-#### 3.2.2 修改 Maven 仓库镜像（下载依赖包）
-
-Ren'Py Android 构建目录一般在 `Ren'Py SDK/rapt/buildlib/`，修改对应 `build.gradle` 或 `settings.gradle`：
-
-Groovy DSL (`build.gradle`)：
-```groovy
-repositories {
-    maven { url 'https://maven.aliyun.com/repository/public' }
-    maven { url 'https://maven.aliyun.com/repository/google' }
-    maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
-    maven { url 'https://maven.aliyun.com/repository/jcenter' }
-    google()
-    mavenCentral()
-}
-```
-
-Kotlin DSL (`settings.gradle.kts`)：
-```kotlin
-pluginManagement {
-    repositories {
-        maven { setUrl("https://maven.aliyun.com/repository/google") }
-        maven { setUrl("https://maven.aliyun.com/repository/public") }
-        maven { setUrl("https://maven.aliyun.com/repository/gradle-plugin") }
-        google()
-        mavenCentral()
-        gradlePluginPortal()
-    }
-}
-```
-
-#### 3.2.3 全局配置（所有 Gradle 项目生效）
-
-创建 `%USERPROFILE%\.gradle\init.gradle`：
-
-```groovy
-allprojects {
-    repositories {
-        maven { url 'https://maven.aliyun.com/repository/public' }
-        maven { url 'https://maven.aliyun.com/repository/google' }
-        maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
-        maven { url 'https://maven.aliyun.com/repository/jcenter' }
-    }
-}
-```
-
-### 3.3 pip 国内源
-
-| 源 | 地址 |
-|----|------|
-| 清华大学 | `https://pypi.tuna.tsinghua.edu.cn/simple` |
-| 阿里云 | `http://mirrors.aliyun.com/pypi/simple/` |
-| 中科大 | `https://pypi.mirrors.ustc.edu.cn/simple/` |
-
-临时使用：
-```bash
-pip install -i https://pypi.tuna.tsinghua.edu.cn/simple rpycdec
-```
-
-永久配置（Windows `%USERPROFILE%\pip\pip.ini`）：
-```ini
-[global]
-index-url = https://pypi.tuna.tsinghua.edu.cn/simple
-[install]
-trusted-host = pypi.tuna.tsinghua.edu.cn
-```
-
-### 3.4 GitHub Release 通用加速
-
-```
-# 原链接
-https://github.com/user/repo/releases/download/v1.0/file.zip
-
-# 加速代理（ghproxy.net / gh-proxy.com 当前存活；实例经常变动，先查聚合页 https://ghproxy.link）
-https://ghproxy.net/https://github.com/user/repo/releases/download/v1.0/file.zip
-```
-
-适用：Ren'Py SDK / rpatool / unrpyc / 字体文件 等所有 GitHub 资源。
-
-> **已死的旧方案，网上旧教程仍在传，别用**：`mirror.ghproxy.com`（域名被拿下）、`hub.fastgit.xyz`（FastGit 已停服）。免费镜像易死，下载失败先到聚合页换活实例，或改用本地加速（Watt Toolkit / FastGithub）。
-
-### 3.5 Ren'Py 编译加速实用建议
-
-- **Android 打包首次编译**极其漫长（Gradle + SDK 几 G），建议晚上睡觉前跑；或**预先手动下载** Gradle 包放到 `%USERPROFILE%\.gradle\wrapper\dists\` 下跳过自动下载
-- **Web 版 (WASM)** 需下载 emscripten SDK，同样建议走 GitHub 加速代理（见 3.4）
-- **Windows 打包**最快，基本没什么外部依赖
-- **关闭杀毒软件**实时扫描能显著提升 Ren'Py 编译速度（生成的大量 .rpyc 文件会被扫描）
+- **SDK 来源**：官网 `https://www.renpy.org/latest.html`（版本列表 `release_list.html`）或 GitHub `renpy/renpy` Releases。GitHub 直连慢时，用 `https://` 前缀式加速代理（实例列表查聚合页 `https://ghproxy.link`），或改用 Watt Toolkit 本地加速。**已失效别用**：`mirror.ghproxy.com`、`hub.fastgit.xyz`。
+- **Gradle 下载卡死**（Android 打包最常见）：
+  - Wrapper 下载地址改腾讯云镜像 `https://mirrors.cloud.tencent.com/gradle/`（改项目 `gradle/wrapper/gradle-wrapper.properties` 的 `distributionUrl`，版本号必须与 Ren'Py 当前要求一致，别硬抄旧版本号）。
+  - Maven 依赖仓库在 `repositories {}`（以及新版 Gradle 的 `pluginManagement.repositories`）里把阿里云镜像 `https://maven.aliyun.com/repository/google`、`.../public`、`.../gradle-plugin` 放在 `google()`、`mavenCentral()` **之前**。位置在 Ren'Py SDK 的 `rapt/` 或构建目录下的 `build.gradle` / `settings.gradle(.kts)`，也可写 `%USERPROFILE%\.gradle\init.gradle` 全局注入（注意 `pluginManagement` 仍需单独覆盖）。
+  - 也可手动预下 Gradle zip 放进 `%USERPROFILE%\.gradle\wrapper\dists\` 对应目录跳过下载。
+- **pip 临时走国内源**：`pip install -i https://pypi.tuna.tsinghua.edu.cn/simple <包名>`（清华或阿里云源均可，无须改全局配置）。
+- **Web 打包**：需额外拉 emscripten 工具链，同样走 GitHub 加速或预下载；Windows 打包纯本地最快。首次 Android 打包耗时很长属正常现象，不要中途强杀。

@@ -2,92 +2,34 @@
 
 > 通用 Python 异常（IndexError/NameError/TypeError/KeyError 等）直接判读 traceback 即可，不列对照表；
 > Ren'Py 特有报错与版本坑见 [renpy_gotchas.md](renpy_gotchas.md)，汉化崩溃分类见 `scripts/checks/tl_check.py` 的三级报告。
-> lint 执行走 `scripts/sdk/cli.py <项目> lint`（或 SDK `renpy.exe <项目> lint --quit`，CI 直出退出码）；
-> lint 能查什么属模型常识，此处不重复。
+> lint 执行走 `scripts/sdk/cli.py <项目> lint`（或 SDK `renpy.exe <项目> lint --quit`，CI 直出退出码）。
+
+## 必要提示（先看这里，日常排查读本节即可）
+
+- **第一步永远是找文件证据**：崩溃读 `game/traceback.txt` 与 `game/errors.txt`（发行版玩家机器上也在）；运行日志读 `%APPDATA%\RenPy\<游戏名>\log.txt`；存档问题去同目录 `saves/`（或游戏根 `saves/`）排查。
+- **开发模式开关**：`define config.developer = True`（发布前必须关）。调试快捷键：Shift+D 开发者菜单（跳 label/改变量/开关 screen）、Shift+O 控制台、Shift+R 重载脚本、Shift+E 看异常、Shift+I 看鼠标下元素位置大小、Shift+H 隐藏全部界面查遮挡、Shift+Y 变量查看器。
+- **开发期追踪手段**（AI 直接写，不用查语法）：`$ renpy.pause()` 卡住；`init python: renpy.watch("var")` 追踪变量；`$ renpy.log("...")` 写进 log.txt；`$ raise Exception(...)` 强制中断；控制台里 `renpy.jump(...)` / `renpy.show_screen(...)` / `renpy.full_restart()` / `renpy.get_screen("say")` 均可直接用。
+- **完全定位不到范围**：复制一份项目副本删一半 `.rpy` 做二分法隔离（逻辑复杂的老项目最有效）。
+- **两条铁律**：开发期开启 `rollback_enabled` 让序列化/回滚问题尽早暴露；发布版容错配置（第九节）**严禁在开发调试期开启**，会吞掉真 bug。
+- **与 `renpy_gotchas.md` 分工**：`config.default_language` 锁语言、`default` vs `$`、旧存档 `NameError`、7.x/8.x API 差异等版本与语言坑都在 `renpy_gotchas.md`。
 
 ---
 
 ## 一、运行时调试（Shift+ 快捷键）
 
-游戏运行时按以下按键（仅开发模式下可用）：
-
-| 按键 | 功能 | 最常用场景 |
-|------|------|----------|
-| **Shift+D** | 开发者菜单 | **最常用** — 跳转到任意 label、修改变量、打开/关闭 screen |
-| **Shift+O** | 控制台（Python 交互） | 实时查看/修改变量：`>>> persistent.xxx` |
-| **Shift+R** | 重新加载脚本 | **第二常用** — 改完代码不用重启游戏，直接重载 |
-| **Shift+E** | 显示最近异常的 traceback | 看完整调用栈 |
-| **Shift+F** | 显示帧率（FPS） | 性能调优用 |
-| **Shift+G** | 图像缓存信息 | 看当前缓存了哪些图片、占用多少 |
-| **Shift+I** | 鼠标下元素信息 | 排查图片/按钮的位置、大小、变换 |
-| **Shift+Y** | 变量查看器 | 全局变量列表，查看当前值 |
-| **Shift+H** | 隐藏/显示所有界面 | 截屏用、检查界面层级 |
-| **Ctrl+Shift+D** | 启动时进入开发者模式 | 启动阶段报错时看详细信息 |
-
-开发者菜单（Shift+D）最常用 3 项：交互目录（查看/点选跳转所有 label）、修变量（跑任意 Python 语句）、打开/关闭屏幕（排查 UI 层级遮挡）。
+常用快捷键与控制台命令已并入顶部必要提示。开发者菜单（Shift+D）最高频三项：交互目录（跳任意 label）、修改变量（跑任意 Python 语句）、打开/关闭屏幕（查 UI 遮挡）。`Ctrl+Shift+D` 在启动时进入开发者模式，用于 init 阶段就崩的情况。
 
 ---
 
 ## 二、控制台（Shift+O）常用调试语句
 
-```python
-# 修改变量
->>> score = 999
-
-# 查看 persistent
->>> persistent.unlocked_cg
-
-# 调用函数
->>> renpy.jump("good_ending")
->>> renpy.show_screen("cheat_menu")
->>> renpy.full_restart()
-
-# 查看所有已注册的 image 名字
->>> sorted(renpy.game.script.namemap.keys())[:20]
-
-# 查看当前显示的 screen（返回 screen 对象或 None）
->>> renpy.get_screen("say")
-
-# 手动触发 GC/清理缓存
->>> renpy.free_memory()
-```
+除顶部列出的跳转/屏幕操作外，查已注册图片名用 `renpy.game.script.namemap.keys()`，手动清图像缓存用 `renpy.free_memory()`。
 
 ---
 
 ## 三、运行时断点与追踪
 
-### 3.1 用 `renpy.pause()` 卡住
-
-```renpy
-label buggy_scene:
-    show karen happy
-    "这里逻辑有问题"
-    $ renpy.pause()          # ← 卡在这里，去控制台查变量
-```
-
-### 3.2 用 `renpy.watch()` 追踪变量变化
-
-```renpy
-init python:
-    renpy.watch("charisma")
-
-# 以后每次 charisma 改变，控制台都会输出日志
-# charisma: 0 -> 10
-```
-
-### 3.3 用 `renpy.log()` 输出日志
-
-```renpy
-$ renpy.log("进入事件 library，当前好感度 = [affinity]")
-# 日志保存在 %APPDATA%\RenPy\<游戏名>\log.txt
-```
-
-### 3.4 用 `raise` 强制触发断点
-
-```renpy
-if score > 1000:
-    $ raise Exception(f"分数异常高: {score}")
-```
+用 `$ renpy.pause()` 暂停时若无控制台窗口，优先看 `log.txt` 与 `traceback.txt`，或改用 `renpy.watch()` 把变量变化写进 `%APPDATA%\RenPy\<游戏名>\log.txt`。
 
 ---
 
@@ -95,143 +37,92 @@ if score > 1000:
 
 ### 4.1 启动时崩溃 / 白屏
 
-```
-排查顺序：错误弹窗 → game/traceback.txt → log.txt → lint
-常见原因：init python 块异常 / 图片路径错 / 字体缺失 / screen 语法错 / import 失败
-```
+排查顺序：错误弹窗 → `game/traceback.txt` → `log.txt` → `lint`。常见原因：`init python` 块异常、图片路径/大小写错、字体缺失、screen 语法错、import 失败。
 
-- **init 阶段异常不再有 Ignore（8.6.2+）**：异常屏只给 Rollback/Reload 一类选项，
-  因为忽略会让游戏停在半初始化状态、后面连锁报错。确实要强行越过：
-  `define config.init_exception_ignore = True`；修完记得删掉。
-- **中文报错可读（8.6+）**：错误屏改用文泉驿微米黑，CJK 不再方块——8.5 及更早
-  遇到乱码/方块是引擎字体，不是游戏字体配置问题。
+- **init 阶段异常不再有 Ignore（8.6.2+）**：异常屏只给 Rollback/Reload 一类选项，因为忽略会让游戏停在半初始化状态、后面连锁报错。确实要强行越过：`define config.init_exception_ignore = True`；修完记得删掉。
+- **中文报错可读（8.6+）**：错误屏改用文泉驿微米黑，CJK 不再方块——8.5 及更早遇到乱码/方块是引擎错误屏字体，不是游戏字体配置问题。
 
 ### 4.2 变量不起作用 / 读档后值不对
 
-1. 用了 `$ score = 0` 而不是 `default score = 0` → `$` 赋值运行时生效，读档后不还原；用 `default` 定义初始值
-2. 函数里改全局变量没写 `global score`
-3. 同一周目读档丢失 → 检查是否自动存档覆盖了手动存档
-4. 浮点偏好值用 `==` 比较 → `0.1 + 0.2 != 0.3`，用 `abs(a - b) < 0.001`
+1. 用了 `$ score = 0` 而不是 `default score = 0` → `$` 赋值运行时生效，读档后不还原；初始值必须用 `default`。
+2. 函数里改全局变量没写 `global score` 或没走 `store.score`。
+3. 同一周目读档丢失 → 检查是否自动存档覆盖了手动存档。
+4. 浮点偏好值用 `==` 比较 → 改用 `abs(a - b) < 0.001`。
 
 ### 4.3 图片显示问题
 
-```
-排查：image 名冲突（lint 报）→ game/images/ 实际文件名 → 大小写（"Bg_Room.png" ≠ "bg_room.png"！）
-     → 格式（支持 png/jpg/webp，不支持 bmp/gif）→ 尺寸（>4096x4096 部分显卡不支持）
-最佳实践：图片名统一小写+下划线；放 game/images/ 下
-```
+排查：image 名冲突（lint 报）→ `game/images/` 实际文件名 → **大小写**（`Bg_Room.png` ≠ `bg_room.png`）→ 格式（png/jpg/webp，不支持 bmp/gif）→ 尺寸（>4096x4096 部分显卡不支持）。图片命名统一小写加下划线。
 
 ### 4.4 界面问题（按钮无反应/布局错位）
 
-1. Shift+I 查看元素实际位置大小；Shift+H 隐藏所有 screen 排查遮挡
-2. 确认 action 是 `Function` 还是 `Jump`
-3. 陷阱：xalign 0.0=左 0.5=中 1.0=右；frame 无 xsize/ysize 时内容为 0 可能不显示；`sensitive False` 按钮变灰但可能仍在点击区域
+用 Shift+I 看实际位置大小、Shift+H 查遮挡；确认 action 是 `Function` 还是 `Jump`；注意 `xalign` 0.0=左/0.5=中/1.0=右，`frame` 未给 `xsize/ysize` 且子内容为空时不显示，`sensitive False` 按钮变灰但位置仍在。
 
 ### 4.5 翻译 / 文本问题
 
-```
-部分没翻译 → lint 查翻译同步；新加对话后要重新 generate translations
-中文乱码 → rpy 文件编码须 UTF-8 without BOM
-强制刷新翻译：$ renpy.reload_translation()
-```
+部分没翻译先重新生成 strings 并跑 `tlcoverage`；乱码查 `.rpy` 是否 UTF-8 without BOM；强制刷新翻译 `$ renpy.reload_translation()`。
 
 ### 4.6 存档问题
 
-1. 存了不能序列化的对象（lambda、screen、file handle）→ 检查 persistent 和存档内容
-2. 存档文件损坏 → `%APPDATA%\RenPy\<游戏名>\save\` 手动删
-3. 跨版本兼容：新增变量用 `default`；删除变量前 `hasattr` 检查；用版本号管理 persistent：
-
-```renpy
-default persistent.save_version = 1
-init python:
-    if persistent.save_version < 2:
-        persistent.new_field = 0
-        persistent.save_version = 2
-```
-
-存档迁移的完整规则（双回调挂点、幂等要求）见 [renpy_gotchas.md](renpy_gotchas.md)。
+1. 存了不可序列化对象（lambda、screen、文件句柄）→ 报错栈会指向 pickle 序列化阶段。
+2. 存档损坏 → 移走对应存档文件验证。
+3. 跨版本迁移规则（幂等、双回调挂点）见 [renpy_gotchas.md](renpy_gotchas.md)「存档兼容」节。
 
 ---
 
 ## 五、Log 文件查阅
 
-| 日志文件 | 路径 | 用途 |
-|---------|------|------|
-| `log.txt` | `%APPDATA%\RenPy\<游戏名>\` | 主日志，包含 `renpy.log()` 输出 |
-| `traceback.txt` | 游戏目录 `game/` | 崩溃时的调用栈 |
-| `errors.txt` | 游戏目录 `game/` | 非致命错误收集 |
-| `saves/` | `%APPDATA%\RenPy\<游戏名>\` | 存档文件，可删除排查问题 |
-
-```powershell
-Get-Content "$env:APPDATA\RenPy\游戏名\traceback.txt" -Tail 50
-```
+- `log.txt`：`%APPDATA%\RenPy\<游戏名>\`，含 `renpy.log()` 输出。
+- `traceback.txt` / `errors.txt`：游戏目录 `game/` 下，分别是致命错误调用栈与非致命错误收集。
+- 快速读末尾：`Get-Content "$env:APPDATA\RenPy\游戏名\log.txt" -Tail 80`。
 
 ---
 
 ## 六、报错判读：唯二值得记的引擎特有行为
 
-- `IOError: Couldn't find file 'xxx'` 一律是**资源路径/大小写**问题（Ren'Py 路径大小写敏感，`Bg_Room.png` ≠ `bg_room.png`）
-- 致命错误的 traceback 除错误弹窗外，还会落在 `game/traceback.txt` 与 `game/errors.txt`，发行版玩家机器上也能拿到
+- `IOError: Couldn't find file 'xxx'` 一律是**资源路径/大小写**问题（Ren'Py 路径大小写敏感，`Bg_Room.png` ≠ `bg_room.png`）。
+- 致命错误的 traceback 除错误弹窗外，还会落在 `game/traceback.txt` 与 `game/errors.txt`，发行版玩家机器上也能拿到。
+- exe 一闪就没但**没有** `traceback.txt` 时，先看 [renpy_gotchas.md](renpy_gotchas.md)「exe『打不开/一闪就没』」节（遗留调试钩子 vs 外部杀进程）。
 
 ---
 
 ## 七、终极武器：二分法隔离
 
-当完全搞不清是哪里的 bug 时：
-
-```
-1. 复制一份项目文件夹
-2. 删掉一半的 .rpy 文件
-3. 看 bug 还在不在：还在 → bug 在剩下的另一半里；没了 → 在被删的那一半里
-4. 缩小范围重复，锁定到文件后删代码块继续二分
-```
-
-最土但最有效，尤其适合逻辑复杂的老项目。
+在**项目副本**里每次删一半 `.rpy` 看 bug 是否复现，收敛到具体文件后再对代码块二分。删的是副本不是原目录；优先怀疑最近新增或报过错位置附近的补丁文件。
 
 ---
 
 ## 八、预防性设置（开发期，让 bug 尽早暴露）
 
-```renpy
-define config.developer = True         # 启用开发者菜单
-define config.debug_sound = True       # 调试声音
-define config.debug_image_cache = True # 调试图像缓存
-define config.rollback_enabled = True  # 启用回滚（暴露序列化问题）
-# 发布前关闭 developer/debug 开关
-```
+开发期开启：`config.developer = True`（开发者菜单与 Shift 快捷键的前提）、`config.rollback_enabled = True`；按需加 `config.debug_sound = True`、`config.debug_image_cache = True`。发布前全部关掉。
 
 ---
 
 ## 九、发布版容错配置（发行期兜底，调试期禁用）
 
-与第八节相反的一套：开发期要**暴露**错误，发行期要**兜底**。让玩家在缺资源、缺 label、旧存档损坏时看到友好提示而不是 traceback。配置项已在 Ren'Py 8.5.3 / 8.6.2 源码校对。
+与第八节相反：开发期**暴露**错误，发行期**兜底**。配置项已在 Ren'Py 8.5.3 / 8.6.2 源码校对。
 
 ```renpy
-# ── 1. 异常处理钩子：按异常类型选择性吞掉（⚠️ 会掩盖 bug，开发期严禁启用）──
 init python:
+    # 1. 异常处理：返回 True = 已处理不弹错误屏（会掩盖 bug，开发期严禁启用！）
     def _release_handler(*args):
-        # 返回 True = 异常已处理，不再弹出错误界面
-        for p in ("NameError", "KeyError", "IndexError"):
-            if p in str(args[0]):
-                renpy.notify("遇到小问题，已自动跳过。")
-                return True
+        if any(p in str(args[0]) for p in ("NameError", "KeyError", "IndexError")):
+            renpy.log("release handled: %r" % (args[0],))  # 吞异常前必须先记 log
+            renpy.notify("遇到小问题，已自动跳过。")
+            return True
         return False
-    # config.exception_handler = _release_handler   # ← 只在发行版启用
+    # config.exception_handler = _release_handler
 
-# ── 2. 存档加载失败兜底：读档崩溃时走这个 label，而不是白屏/崩溃 ──
+    # 2. 读档失败兜底（label 必须真实存在）
+    config.load_failed_label = "load_failed"
+    config.save_dump = True
+
+    # 3. 缺失 label / 图片兜底（回调返回 None = 放弃兜底，走默认报错）
+    config.missing_label_callback = lambda name: "missing_label"
+    # config.missing_image_callback = lambda name: <可显示的 Image 或 None>
+
 label load_failed:
     "存档版本过旧，无法读取，已返回主菜单。"
     jump start
-
-init python:
-    config.load_failed_label = "load_failed"
-    config.save_dump = True                 # 存档内容转储，便于排查存档问题
-    config.after_load_transition = dissolve # 读档过渡画面
-
-# ── 3. 缺失内容兜底：返回替代目标；返回 None = 放弃兜底（保持默认崩溃行为）──
-init python:
-    config.missing_label_callback = lambda name: "missing_label"    # 返回存在的 label 名
-    # config.missing_image_callback = lambda name: <可显示的 Image 对象或 None>
 
 label missing_label:
     "剧情跳转到了未完成的部分。"
@@ -239,6 +130,6 @@ label missing_label:
 ```
 
 要点：
-- `missing_label_callback` 返回的 label **必须真实存在**，否则二次崩
-- `config.exception_handler` 一旦启用会掩盖真 bug，只在发布候选版开启，且返回 True 前先 `renpy.log()` 记录
-- 这套与 `config.developer = True` 互斥：开发期暴露，发行期兜底
+- `missing_label_callback` 返回的 label **必须真实存在**，否则二次崩。
+- `config.exception_handler` 只在发布候选版按需开启，返回 True 前先 `renpy.log()` 留痕。
+- 与 `config.developer = True` 互斥：开发期暴露，发行期兜底。

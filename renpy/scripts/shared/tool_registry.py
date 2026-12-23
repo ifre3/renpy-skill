@@ -115,7 +115,7 @@ I18N_GROUP = ["fontcheck", "langcheck"]
 TL_GROUP = ["tlcheck", "fmtlint"]
 
 # 结构性检查：同样只读、同样吃 <项目>，但历史上未纳入 all。
-# 文档（SKILL.md 注意事项 / scripts/README）承诺 all 覆盖「变量完整性 / 标签问题 /
+# 文档（SKILL.md 场景路由与验收表 / scripts/README）承诺 all 覆盖「变量完整性 / 标签问题 /
 # 空译文」，故必须在此列出，否则用户按文档跑 all 拿不到报告。
 #: 第三方机翻（`config.replace_text` 载荷）体检。只读、不需要 tl——恰恰相反，
 #: 「**没有** tl 目录」是它最常见的场景，requires_tl=False 是刻意的，所以不并入

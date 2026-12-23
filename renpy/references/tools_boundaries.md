@@ -81,3 +81,15 @@
 - **写入前不做 round-trip 校验**：不会把要写的 .rpy 回读 parse 再比对；依赖各自的前置 validate + 写后跑 `tlcheck` / `all`。
 - **没有跨工具的失败总账**：`autotranslate` 的 failed + error 写在使用者缓存里，`polish` 的待决写 `decisions_pending.md`——没有统一汇总。
 - **翻译质量没有自动判定**：MQM 打分 / 抽样仍靠人 / 模型（`audit_sample`），机器规则只做定位。
+
+---
+
+## 外部工具接入策略（一站式 ≠ 全部自己维护）
+
+本 skill 对用户保持「一个入口说完所有需求」，但**不把第三方工具源码集成或魔改进仓库，也不静默下载**：
+
+1. **不 vendor、不 fork 魔改**：魔改第三方源码意味着每次上游发版都要手工合并，维护负担不可持续；且存在许可证边界（例如 AiNiee 属 AGPL-3.0 系，本仓库为 MIT，只借鉴思路或外部调用，不复制源码）与 exe/zip 捆绑带来的杀软误报、跨平台问题。
+2. **不静默下载**：包括 SDK 和外部工具。缺失时只 `shutil.which` 探测，给用户一条明确的安装命令（如 `pipx install rpycdec`），经用户同意才执行；用户不装就走内置兜底路径，不静默跳过也不硬报错卡死。
+3. **外部 CLI 走黑盒薄桥接**：只写参数转换 + subprocess 调用 + 输出汇总（不 import 其内部源码），上游升级用包管理器升级即可。适用：解包/反编译/存档转换可桥接 `rpycdec` 或固定版 `unrpyc` + `unrpa`；大批量长挂机 API 机翻可用 AiNiee-Next CLI。内置 `autotranslate.py` 退居轻量补漏，不继续加多引擎平台功能。
+4. **MCP 只在宿主已连接时路由**：实机截图、控件坐标/重叠/对比度检查可路由 RenForge；流程图、dead ends、重命名可路由 RenPy MCP；大批量机翻可路由 AiNiee MCP。宿主没接对应 MCP 就不强求用户装，直接退回内置方案（`renpy.py test` + SDK lint、`autotranslate.py` 等）。**例外警示**：RenForge 默认会自动查找甚至自动下载 SDK，调用其工具前必须先向用户说明这一点，不得借它违背「不静默下载 SDK」铁律。
+5. **核心护城河不外包**：`tl` 标签/插值/`!t` 三级质检、术语锁、名字栏全串匹配、载荷扫描（保 `config.replace_text`）、`.bak` + 原子写——这些是社区工具不做的差异化能力，继续自研维护。

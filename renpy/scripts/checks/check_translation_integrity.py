@@ -68,6 +68,8 @@ def green(text):
 # ── 文本标记提取 ──────────────────────────────────────────────────────
 
 TAG_RE = re.compile(r"\{(/?)([a-zA-Z]+)(?:=[^}]*)?\}")
+_FLAG_SUFFIX_RE = re.compile(r"^(.*?)(!+[A-Za-z]+)$")
+_CJK_VAR_RE = re.compile(r"[\u3400-\u9fff]")
 
 # 与 Ren'Py 8.5 renpy/text/extras.py 的 text_tags 保持一致：这里只列出
 # 必须闭合的内置标签。自定义标签由 SDK lint 判断，未知标签在本工具中忽略，
@@ -105,10 +107,15 @@ def _extract_interpolations(text):
     ``[identifier]``。例如 ``[renpy.version_only]``、``[items[0]]`` 和
     ``[score / max_score:.1%]`` 都必须被视为格式标记。
     """
+    return _extract_from_brackets(iter_bracket_groups(text))
+
+
+def _extract_from_brackets(brackets):
+    """从已提取的 ``(content, full)`` 迭代器构建插值三元组，避免重扫文本。"""
     result = []
-    flag_suffix = re.compile(r"^(.*?)(!+[A-Za-z]+)$")
-    for content, full in iter_bracket_groups(text):
-        match = flag_suffix.match(content)
+    flag_match = _FLAG_SUFFIX_RE.match
+    for content, full in brackets:
+        match = flag_match(content)
         if match:
             expression, flag = match.group(1), match.group(2).lstrip("!")
         else:
@@ -120,19 +127,21 @@ def _extract_interpolations(text):
 def _iter_tag_matches(text):
     """跳过 ``{{`` 转义后提取 Ren'Py 文本标签。"""
     index = 0
-    while index < len(text):
-        if text[index] != "{":
-            index += 1
+    n = len(text)
+    tag_match = TAG_RE.match
+    while index < n:
+        pos = text.find("{", index)
+        if pos == -1:
+            return
+        if pos + 1 < n and text[pos + 1] == "{":
+            index = pos + 2
             continue
-        if index + 1 < len(text) and text[index + 1] == "{":
-            index += 2
-            continue
-        match = TAG_RE.match(text, index)
+        match = tag_match(text, pos)
         if match:
             yield match
             index = match.end()
         else:
-            index += 1
+            index = pos + 1
 
 
 def _tag_counter(text):
@@ -227,7 +236,8 @@ def check_pair(old_text, new_text, line_no, rel_path, context_type="dialogue"):
 
     # 1. 变量名和出现次数。Counter 可发现重复变量只保留一次的情况。
     old_interps = _extract_interpolations(old_text)
-    new_interps = _extract_interpolations(new_text)
+    new_brackets = list(iter_bracket_groups(new_text))
+    new_interps = _extract_from_brackets(new_brackets)
     old_var_counts = Counter(name for name, _flag, _full in old_interps)
     new_var_counts = Counter(name for name, _flag, _full in new_interps)
 
@@ -262,9 +272,9 @@ def check_pair(old_text, new_text, line_no, rel_path, context_type="dialogue"):
     # 3. 表达式被翻译/改写，或新增了明显非法的中文方括号内容。
     old_expressions = [name for name, _flag, _full in old_interps]
     old_expression_set = set(old_expressions)
-    for content, _full in find_all_bracket_content(new_text):
+    for content, _full in new_brackets:
         base_expression = content
-        flag_suffix = re.match(r"^(.*?)(!+[A-Za-z]+)$", content)
+        flag_suffix = _FLAG_SUFFIX_RE.match(content)
         if flag_suffix:
             base_expression = flag_suffix.group(1)
         if base_expression in old_expression_set:
@@ -275,7 +285,7 @@ def check_pair(old_text, new_text, line_no, rel_path, context_type="dialogue"):
                 "ERROR",
                 f"插值表达式被修改: 原文 [{old_expressions[0]}] → 译文 [{content}]",
             )
-        elif re.search(r"[\u3400-\u9fff]", content):
+        elif _CJK_VAR_RE.search(content):
             add(
                 "INVALID_VAR",
                 "WARN",

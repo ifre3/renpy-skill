@@ -41,25 +41,39 @@ if _SHARED not in sys.path:
     sys.path.insert(0, _SHARED)
 
 import tool_registry as REG  # noqa: E402
-import all_report  # noqa: E402
-import doc_index  # noqa: E402
-import feedback  # noqa: E402
 import lang_names  # noqa: E402
-import state_ledger  # noqa: E402
 
+# 重模块延迟到对应子命令分支再 import：门面每次调用都要付一次解释器启动，
+# 普通子命令转发不该白白背上 all_report/doc_index/feedback/state_ledger 的导入。
 CHECK_DIR = os.path.join(REG.TOOLS_DIR, "checks")
 TRANSLATE_DIR = os.path.join(REG.TOOLS_DIR, "translate")
 
 #: 子命令 → 脚本绝对路径（工具清单只在注册表一处维护）
 TOOL_SCRIPTS = {n: REG.script_path(n) for n in REG.TOOL_SCRIPTS}
 
-#: 描述文案。检查器走 CHECKER.summary（脚本自报），非检查器走注册表 TOOL_DESC。
-TOOL_DESC = {n: REG.summary(n) for n in REG.TOOL_SCRIPTS}
+#: 描述文案、需 tl 集合、吃 tl_dir 集合：都依赖各检查器 CHECKER 声明。
+# 过去在模块顶层直接求值，会把 20 个检查器脚本全部 import 进父进程（哪怕只是跑
+# --help / list / state）；随后跑单命令还要再 spawn 子进程重新 import 一遍。
+# 改为模块级 __getattr__ 首次访问才计算并写回 globals() 缓存（普通 dict/set），
+# 测试对 `cli.TOOL_DESC` 的读取、修改与 .clear()/.update() 行为完全不变。
+def __getattr__(name):
+    if name == "TOOL_DESC":
+        val = {n: REG.summary(n) for n in REG.TOOL_SCRIPTS}
+    elif name == "NEEDS_TL_DIR":
+        val = set(REG.all_requires_tl()) | REG.TL_DIR_WRITERS
+    elif name == "TL_DIR_TOOLS":
+        val = set(REG.all_takes_tl_dir())
+    else:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    globals()[name] = val
+    return val
 
 
-#: 无 game/tl/<lang> 就无法工作的工具。all 跑之前统一检查一次，避免用户对着
-#: 5 段一模一样的报错找原因。检查器部分来自各自 CHECKER.requires_tl。
-NEEDS_TL_DIR = set(REG.all_requires_tl()) | REG.TL_DIR_WRITERS
+def _lazy_global(name):
+    """供模块内函数惰性取得上面的缓存全局量（外部改过的 globals 优先）。"""
+    if name not in globals():
+        __getattr__(name)
+    return globals()[name]
 
 # 分组只影响 `list` 的展示与 all 的先后；清单本体在 shared/tool_registry.py。
 CHECK_GROUP = REG.CHECK_GROUP
@@ -72,10 +86,7 @@ POLISH_GROUP = REG.POLISH_GROUP
 
 ALL_GROUP = REG.ALL_GROUP
 
-# 接受 tl_dir 而非项目目录的子脚本：all 需要替用户把 `<项目>` 换算成
-# `<项目>/game/tl/<lang>`，否则把项目路径直接喂给它们必然报「目录不存在」。
-# 现在由各脚本的 CHECKER.takes 声明（untranslated 是唯一吃 tl_dir 的）。
-TL_DIR_TOOLS = set(REG.all_takes_tl_dir())
+# 接受 tl_dir 而非项目目录的子脚本（TL_DIR_TOOLS）也在上面的 __getattr__ 惰性解析。
 DEFAULT_LANG = REG.DEFAULT_LANG
 
 
@@ -178,7 +189,6 @@ def run_script_captured(name, args, log_path=None, echo=True):
 
     `all` 用它：检查器的输出要原样给人看（echo），同时得留一份文本给
     all_report 抽指标、并落盘当日志——不必为了看细节再重跑一遍。
-
     退出码**不**在这里归一化成 1：`rc=2` 是脚本自己崩了/参数错，跟「查出
     问题」是两件事，压平了就分不出「项目有病」和「工具有病」。
     """
@@ -237,6 +247,7 @@ def run_checker_json(name, args):
     收下子进程输出，复用 all_report 的归一（counts / headline / evidence /
     status），退出码沿用子命令自己的（0/1/2，不压平）。
     """
+    import all_report
     rc, text = run_script_captured(name, args, None, echo=False)
     parsed = all_report.parse_output(text)
     payload = {
@@ -343,6 +354,10 @@ def _optional_requirement(name, project, child_args):
 
 
 def run_all(child_args):
+    import all_report
+    TOOL_DESC = _lazy_global("TOOL_DESC")
+    NEEDS_TL_DIR = _lazy_global("NEEDS_TL_DIR")
+    TL_DIR_TOOLS = _lazy_global("TL_DIR_TOOLS")
     as_json, quiet, no_log, verbose, rest = _parse_all_flags(child_args)
     if as_json:
         quiet = True
@@ -519,6 +534,8 @@ def main(argv=None):
         if child_args:
             print("[ERROR] list 命令不接受额外参数")
             return 2
+        TOOL_DESC = _lazy_global("TOOL_DESC")
+        NEEDS_TL_DIR = _lazy_global("NEEDS_TL_DIR")
         print("Ren'Py 工具集 —— 汉化 / 质检 / 打包 / 写游戏（含线性模式）/ 玩家侧 / 排错\n")
         print("检查类 (只读，`all` 会跑):")
         for name in ALL_GROUP:
@@ -551,12 +568,15 @@ def main(argv=None):
         return run_all(child_args)
 
     if cmd == "state":
+        import state_ledger
         return state_ledger.main(child_args)
 
     if cmd == "docs":
+        import doc_index
         return doc_index.main(child_args)
 
     if cmd == "feedback":
+        import feedback
         return feedback.main(child_args)
 
     if cmd in TOOL_SCRIPTS:

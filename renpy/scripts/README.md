@@ -36,7 +36,7 @@ python checks/tl_check.py MyGame-1.0-pc --stale                              # �
 - **`untranslated` 吃 tl 目录**（不是项目目录），`all` 会自动换算；单独调用时必须自己传 tl 目录。
 - **`all` 退出码 1 = 查出了问题**，不是脚本崩溃（崩溃会打印 traceback）。缺 `game/tl/<lang>` 时 `all` 会列明跳过哪些项并提示先跑 `setup_i18n`。
 - **`all` 默认只打结论**：非 ok 项一行结论 + 最多 3 条证据行（`file.rpy:12` 这类坐标）+ `next_actions`；不再把每份检查原文打屏（过去最小项目就 12k 字符）。完整原文在 `<项目>/.cache/audit/<时间戳>/<子命令>.log`；想看每项检查原文加 `-v/--verbose`，`-q` 只留结尾汇总，`--no-log` 不落盘。
-- **`all` 并发跑**：各检查器只读、互不依赖，默认并发子进程（`_run_jobs`，最多 8 路），墙钟时间降到「最慢那一项」一档；`-v/--verbose` 逐项打原文时仍按顺序跑。
+- **`all` 并发跑**：各检查器只读、互不依赖，默认并发子进程（`_run_jobs`，最多 8 路），墙钟时间降到「最慢那一项」一档；`-v/--verbose` 逐项打原文时仍按顺序跑。门面自身的 `TOOL_DESC` / `NEEDS_TL_DIR` / `TL_DIR_TOOLS` 与聚合模块走惰性加载，跑单个子命令或 `--help` 时父进程不再预先 import 全部检查器模块（Windows 上实测每个命令省掉约 0.4～0.6s 父进程加载开销）。
 - **`all --json` 给机器**：stdout 是一份纯 JSON（`summary` + 每项 `status`/`counts`/`headline`/`evidence`/`log` + `next_actions`）；完整正文同上落日志。
 - **任一子命令加 `--json` 都有机器可读摘要**：门面统一包一层（`tool`/`status`/`counts`/`headline`/`evidence`）；自带 `--json` 语义的（`linear` / `charname` / `payloadscan` / `tlaudit`）仍走原生。
 - **子命令可按文件名叫**：`check_term_lock` / `add_fonts` / `tl_check` 这类别名由脚本文件名派生（`tool_registry.ALIASES`），连字符写法也认；猜错名时报告最近似的 3 个而不是吐全表。
@@ -153,7 +153,7 @@ python -m unittest test_tl_check_crash -v # 单个模块：文件即契约，名
 **测试的职责分工**（改测试前先想清楚要守哪一类）：
 
 - **行为测试**（绝大多数）：解析层 / 回填安全 / 各检查器的误报边界。防回退，是资产。
-- **契约测试**：门面 `--help` 全通、检查器只读红线、账本原子写、`INDEX.md` 新鲜度、入口结构（主表行数/description 长度/无代码块）。守结构漂移。
+- **契约测试**：门面 `--help` 全通、检查器只读红线、账本原子写、`INDEX.md` 新鲜度、入口结构（单一「场景路由」小节/description 长度/无代码块、参考可从索引到达）。守结构漂移。
 - 文档里**不写数字**：用例数、子命令数、检查项数一律由 `python renpy-tools-cli.py docs` 现算；`test_conventions.py` 会拦住任何写死的计数。
 
 ## 覆盖范围与盲区

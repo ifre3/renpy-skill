@@ -10,8 +10,8 @@
         -o <项目根>/.cache/polish/
 
 为什么需要这个脚本（2026-10-11，Dissonance 0.14 实测 44,387 条 say 条目）:
-``references/translation_polish.md`` 的策略一写了「~200 句/批」「在
-polish_state.json 维护批次状态」，但没有任何脚本产出它们——切批、场景分组、
+``references/translation_polish.md`` 的策略一讲了场景切批与
+polish_state.json 账本机制，早期却没有任何脚本产出它们——切批、场景分组、
 提示词装上下文、账本全靠人手工做。本脚本把这几件事合成一次遍历。
 
 ## 三条硬约束（写进工具本身，不靠人自觉）
@@ -494,7 +494,7 @@ STYLE_CARD_MAX_CHARS = 1200
 
 
 def find_style_card(*roots):
-    """探测项目风格卡 `<项目根>/.cache/style.md`（translation_workflow.md 第 1 节）。
+    """探测项目风格卡 `<项目根>/.cache/style.md`（translation_workflow.md 3.0 节）。
 
     风格是规则不是词条：称谓敬语 / 脏话强度 / 语体 / 成语与网络语 / 数字格式。
     它回答的是「这个项目该口语到什么程度」——不进术语表（那是译名），也不进账本
@@ -766,7 +766,7 @@ def main():
     ap.add_argument("--glossary",
                     help="术语表路径，写进提示词（默认按 术语表.xlsx > 翻译结果.md 探测项目根）")
     ap.add_argument("--style",
-                    help="风格卡路径（translation_workflow.md 第 1 节的文风规则）；"
+                    help="风格卡路径（translation_workflow.md 3.0 节的文风规则）；"
                          "不给则从输出目录/条目池/tl 向上探测 <项目根>/.cache/style.md，"
                          "命中即整段注入每批提示词（语体/称谓/脏话强度由此决定）")
     ap.add_argument("--reset", action="store_true", help="忽略账本重排（会覆盖已产出批次）")
@@ -948,7 +948,7 @@ def main():
         print(f"风格卡: {style_path}（{len(style_card)} 字，注入每批提示词）")
     else:
         print("[WARN] 未找到风格卡 <项目根>/.cache/style.md：语体/称谓/脏话强度只能"
-              "靠 prompt 默认判断（5 条约 1 分钟可定，见 translation_workflow.md 第 1 节）")
+              "靠 prompt 默认判断（5 条约 1 分钟可定，见 translation_workflow.md 3.0 节）")
 
     # 跨批术语：前批回写进账本 new_terms 的术语要带进后续提示词，否则术语会漂。
     prev_terms = []

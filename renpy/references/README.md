@@ -1,41 +1,63 @@
-# references/ — 分场景参考目录的分类契约
+# references/ — 分类知识索引（INDEX）
 
-本目录是 SKILL.md「参考知识（按场景索引）」指向的知识体。**SKILL.md 是唯一入口，
-本 README 是分类与命名规则的唯一出处**。违反下面任一条都会被 `scripts/tests`
-拦下（每个参考必须被 SKILL.md 索引；文件名必须合规；文档里不得写死计数）。
+这里是本技能所有参考文档的**分类总索引**。SKILL.md 是薄入口（只放场景路由、通用纪律、验收表），具体哪篇文档什么时候读，查本文件即可。每个文件只归一类；同一知识只在一处写全，别处链接过去。
 
-## 分区轴：按「Agent 在哪个场景会来查」分四区
+## 1. 汉化与载荷
 
-与 SKILL.md 索引一一对应，四个分区维度单一、互不重叠：
+| 文件 | 什么时候读 / 内容 |
+|------|------------------|
+| [translation_workflow.md](translation_workflow.md) | **汉化主线唯一出处**：第 0 节跨会话账本契约、术语表定稿门、§2.5 术语锁粒度、§2.6 人名统一两步、§2.7 无源码 strings 收集法 |
+| [translation_troubleshooting.md](translation_troubleshooting.md) | 汉化后切不到中文、语言按钮写死、整篇/零星方块、漏句等故障「现象→原因→修复」 |
+| [replace_text_hook.md](replace_text_hook.md) | 没有 `tl/` 的中文游戏、`config.replace_text` 混淆载荷识别，以及「只拆引流、保住汉化」的拆除步骤 |
 
-| 分区 | 场景 | 收什么 | 不收什么 |
-|------|------|--------|----------|
-| 写游戏 / 引擎行为 | 正在写 / 改 `.rpy` | 引擎陷阱、非显性技巧、排版数值、画廊/养成预设、字体与语言联动、创作/剧本转脚本流程、沙盒/线性模式架构范式 | 完整模板与教程——AI 直接写 .rpy，不背模板 |
-| 汉化 | 正在汉化 / 质检 / 润色 | 翻译工作流、汉化故障手册、`config.replace_text` 钩子、译文润色、tl 质检、名字栏 | 工作流里已写过的步骤——一个知识只放一处 |
-| 玩家侧 / 解锁 | 处理发行版 / 存档 / 解锁 | 解包/存档/汉化/重放工具地图、解锁画廊/CG 补丁 | 一次性的现场排查过程 |
-| 排错 / 工程 | 排查崩溃 / 配 SDK / 判工具边界 / 维护 skill | 排错指南、SDK 配置速查、工具通用度分级与写操作风险表、社区经验学习台账 | 单次案件的排查流水 |
+## 2. 质检、润色与一致性
 
-## 命名规则
+| 文件 | 什么时候读 / 内容 |
+|------|------------------|
+| [tl_check.md](tl_check.md) | `tl_check.py` / `tlcheck` 的三级分级（崩溃/显示/提示）、`--fix`、`--score` MQM 与 `--lang-ratio` 分级细则唯一出处 |
+| [translation_polish.md](translation_polish.md) | 译文润色策略：校对与润色分层、封闭标签集、已否决做法、批次账本与复位节拍、抽检与 MQM 评分 |
+| [namebox_translation.md](namebox_translation.md) | 角色名字栏三类说话人机制与全串精确匹配、`Character("Name")` 漏译修复 |
+| [image_text_translation.md](image_text_translation.md) | 图片烧录文字：默认只读盘点的授权门、`image_text.py` 工作流、检测判据与外部工具边界 |
 
-1. 文件名一律 ASCII、小写、只允许 `[a-z0-9_]`（macOS NFD 归一化 + 检索一致性）。
-2. 主题名词优先；同族主题命名一致，如翻译族 `translation_workflow` /
-   `translation_polish` / `translation_troubleshooting`（原 `hanization_manual`
-   不合规，2026-10-23 改名）。
-3. **工具对齐例外**：文档只对应一个脚本时，文件名跟着工具走，不改工具名——
-   `tl_check.md` ↔ `checks/tl_check.py`、`namebox_translation.md` ↔
-   `sync_namebox_translation.py`。
-4. **社区惯例例外**：`renpy_gotchas.md` 的 `gotchas` 是业界通用说法，保留。
-5. 不缩写、不造词（除非命中上面两条例外）。新增文件先对照这两条例外再定名。
+## 3. 字体、排版与引擎行为
 
-## 维护约定
+| 文件 | 什么时候读 / 内容 |
+|------|------------------|
+| [renpy_gotchas.md](renpy_gotchas.md) | 引擎行为陷阱：字体静默回退、缩进只数空格、`define` vs `default`、SL2 坑、`config.language` 锁死 |
+| [typography.md](typography.md) | 中文字号/行距/outline 数值表与可复制 `gui.rpy` 片段（排版正文唯一出处） |
+| [advanced_tools.md](advanced_tools.md) | 字体修改 4 法（含 `font_replacement_map` 三元组与语言联动）、RPA 覆盖优先级与国内镜像配置原则 |
+| [snippets.md](snippets.md) | 非显性小机制速查（F2 热键、Scroll 三参、拖放契约、历史屏/侧头像） |
 
-- 新增参考：写完内容 → 挂进 SKILL.md 索引对应分区 → 跑 `scripts/tests` 回归。
-  孤儿（没被索引）、命名不合规都会被测试点名。
-- 文档不写数字（篇数/用例数/子命令数）：需要时用
-  `python renpy-tools-cli.py docs` 现算，别手抄。
-- 唯一出处纪律：同一知识只在一处写全，reference 之间只做链接不复制正文
-  （根 README 约定 #3）。
+## 4. 写游戏与线性模式
 
-## 当前清单
+| 文件 | 什么时候读 / 内容 |
+|------|------------------|
+| [game_creation_workflow.md](game_creation_workflow.md) | 从零做一个游戏的主线：立项确认 → 骨架 → 剧本落盘 → 占位资产 → 逐章验证 → 打包 |
+| [text2script_workflow.md](text2script_workflow.md) | 把现成剧本转成 `.rpy` 的规范（先拆分剧本、逐批确认细节再写） |
+| [gallery_and_stats.md](gallery_and_stats.md) | 画廊、养成数值、设置项实现与性能预设 |
+| [sandbox_linear_design.md](sandbox_linear_design.md) | 沙盒/线性架构范式：自带入口铁律、双模式导航层接管、call 链边界、`lint` 证伪与 `trace` 实证、单人/后宫选项位 |
 
-权威的「分区 → 文件」映射以 SKILL.md 索引为准（测试保证双向一致），这里不重复列举。
+## 5. 玩家侧与解锁
+
+| 文件 | 什么时候读 / 内容 |
+|------|------------------|
+| [player_tools.md](player_tools.md) | 解包/反编译/改存档/URM/攻略工具地图，玩家侧「改游戏」边界 |
+| [unlock_patches.md](unlock_patches.md) | 解锁画廊（`_seen_ever`）、CG、回放的补丁全文与投放方式 |
+
+## 6. 排错、SDK 与维护
+
+| 文件 | 什么时候读 / 内容 |
+|------|------------------|
+| [debugging.md](debugging.md) | 崩溃 traceback/log 位置、开发期调试追踪与发布版容错配置（debugging 速查） |
+| [sdk_config.md](sdk_config.md) | SDK 路径与配置、CLI 速查、7.x 旧引擎就地验证与 `old-game/`、8.6 行为差异 |
+| [tools_boundaries.md](tools_boundaries.md) | 各工具通用度分级、写操作风险表与引擎版本适用边界 |
+| [community_playbook.md](community_playbook.md) | 社区经验学习台账：已验证渠道、经验收录判据与防过时机制 |
+
+---
+
+## 维护规则
+
+1. **命名**：文件名用 ASCII 小写 + `[a-z0-9_]`（macOS NFD 兼容）；单工具细则可直接跟工具名对齐（如 `tl_check.md`）。
+2. **登记**：新增参考在本文件对应分类加一行；SKILL.md 只在出现新「场景路由」时加路由行（本文件被 SKILL.md 链接，测试保证所有参考都能被索引到、无孤儿）。
+3. **不写死计数**：用例数/子命令数/篇数一律不写进文档，需要时跑 `python scripts/renpy-tools-cli.py docs` 现算。
+4. **顶部必要提示 + 只读所需节**：篇幅长的参考在顶部维护「必要提示 + 反查表（指向具体节号）」，AI 默认只读卡片与它要查的那一节，不通读全文。删减内容时：先查脚本/其它文档是否按节号或标题关键字引用（如 `2.5`、`§14`、`三·六`、`字体缺字`），被引用的节号与标题关键字保留；AI 本来就会的通用语法/模板、会过期的外部 URL 与手抄参数清单优先删。

@@ -21,7 +21,7 @@
 `ModuleFolders/Domain/FileReader/BaseReader.py`（`BaseSourceReader` 抽象基类 +
 `pre_/on_/post_` 生命周期钩子 + `can_read`/`support_file` 能力查询）。
 只借鉴"契约前置"这一条，不搬它的目录结构——本skill 的消费方是 agent，
-导航面是 SKILL.md 的两张表，不是目录树。
+导航面是 SKILL.md 的场景路由表与分类索引，不是目录树。
 
 ## 契约三条
 

@@ -4,9 +4,9 @@
 
 把原本只写在文档里、靠自觉维护的约定变成测试：
 
-1. **SKILL.md 主表行数上限**——入口是常驻上下文，必须保持「路由」性质。字节数
-   会随功能增长必然突破任何固定阈值（历史：15KB 预算逼得每加一行都砍正文），
-   故改守行数：它跟「意图类别数」走，增长远慢于功能点。
+1. **SKILL.md 单一路由表**——入口只保留一张「## 场景路由」表，禁止再分裂出
+   多张并行的触发词表/分支表（历史上主表、分支表、快速参考卡三张表互相重叠，
+   加一行要改三处）。不卡行数上限——行数限制只会逼人把新意图硬塞进旧行。
 2. **SKILL.md description 长度上限**——description 同样常驻，挡住「穷举症状关键词」
    式膨胀（收录判据：覆盖意图类别即可）。
 3. **SKILL.md 不放代码块**——代码片段与论据下沉 references（唯一出处纪律）。
@@ -39,11 +39,14 @@ _REPO_ROOT = os.path.dirname(_SKILL_ROOT)                  # 仓库根
 
 _SKILL_MD = os.path.join(_SKILL_ROOT, "SKILL.md")
 
-# 入口结构约束（替代已废弃的字节预算 15_000）。字节数会随功能增长必然突破
-# 任何固定阈值，还逼人周期性砍正文；结构约束守住「入口=路由」的本质，
-# 与内容体积解耦。要涨上限先问：新增的是不是又一条意图路由？
-MAX_MAIN_TABLE_ROWS = 26   # 「你说 → 它做」主表数据行；当前 26（已到上限，要加行先改此处并记理由）
-MAX_DESCRIPTION_CHARS = 220  # frontmatter description；当前 148，余约 33%
+# 入口结构约束：只守「一张场景路由表 + description 长度 + 无代码块」，不守行数。
+MAX_DESCRIPTION_CHARS = 220  # frontmatter description 上限，防关键词穷举式膨胀
+# 历史上并存过的并行路由小节标题：只允许合并后的「## 场景路由」存在。
+FORBIDDEN_LEGACY_SECTIONS = (
+    "## 你说 → 它做",
+    "## 分支判据",
+    "## AI 使用快速参考卡",
+)
 
 
 def _read(path):
@@ -61,33 +64,23 @@ def _load_package():
 
 
 class TestSkillEntryBudget(unittest.TestCase):
-    """守「入口 = 路由」的结构，不守字节数——体积会随功能增长，结构不会。"""
+    """守「入口 = 单一路由表」的结构，不卡行数上限。"""
 
-    def test_main_table_row_limit(self):
-        """主表每一条 = 一条意图路由；行数失控说明入口在退化成知识库。"""
-        lines = _read(_SKILL_MD).splitlines()
-        try:
-            start = next(
-                i for i, l in enumerate(lines)
-                if l.strip() == "## 你说 → 它做"
-            )
-        except StopIteration:
-            self.fail("SKILL.md 找不到「## 你说 → 它做」主表")
-        rows = []
-        for line in lines[start + 1:]:
-            if line.startswith("## "):
-                break
-            if line.lstrip().startswith("|"):
-                rows.append(line)
-        # 扣掉表头行 + 分隔行 = 数据行
-        data_rows = max(0, len(rows) - 2)
-        self.assertLessEqual(
-            data_rows, MAX_MAIN_TABLE_ROWS,
-            f"SKILL.md 主表 {data_rows} 行，超上限 {MAX_MAIN_TABLE_ROWS}。"
-            f"主表每行 = 一条意图路由；新意图优先合并进既有行，论据下沉 "
-            f"references（维护约定 #9）。确需扩表，改 MAX_MAIN_TABLE_ROWS "
-            f"并在 docs/ 维护记录或根 README 约定里记理由。",
+    def test_single_scenario_routing_table(self):
+        """只有一张「## 场景路由」表，不重新长出多张并行触发表。"""
+        headings = [
+            line.strip() for line in _read(_SKILL_MD).splitlines()
+            if line.startswith("## ")
+        ]
+        self.assertEqual(
+            sum(1 for h in headings if h.startswith("## 场景路由")), 1,
+            f"SKILL.md 应有且仅有一个「## 场景路由」小节，当前标题：{headings}",
         )
+        for legacy in FORBIDDEN_LEGACY_SECTIONS:
+            self.assertNotIn(
+                legacy, headings,
+                f"SKILL.md 重新出现了并行路由小节「{legacy}」，请合并进「## 场景路由」。",
+            )
 
     def test_description_length_limit(self):
         """description 覆盖意图类别即可，不穷举症状关键词。"""

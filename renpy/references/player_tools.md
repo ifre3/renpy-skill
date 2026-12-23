@@ -127,4 +127,4 @@ URM 的「场景查找与重放」建立在 `_seen_ever` 上，**解不了画廊
 
 ## 开发者侧对应操作
 
-玩家侧的"改游戏"若由开发者自己做，等价操作见本 skill SKILL.md 脚本速览：lint（改完校验）、compile（重新编译）、translate（官方翻译文件流程，比 extract-translate 更规范）。
+玩家侧的"改游戏"若由开发者自己做，等价操作见 `renpy-tools-cli.py list` 与 [../scripts/INDEX.md](../scripts/INDEX.md)：`lint`（改完校验）、`sdk/cli.py` 的 `compile`（重新编译）、`translate`（官方翻译文件流程，比 extract-translate 更规范）。
