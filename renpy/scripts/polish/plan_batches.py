@@ -60,6 +60,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "shared"))
 from allowlist import is_allowed, load_allowlist_set  # noqa: E402
+from lang_names import is_chinese_target, prompt_lang_label, resolve_language  # noqa: E402
 from polish_criteria import (  # noqa: E402
     banned_for_prompt,
     labels_for_prompt,
@@ -108,11 +109,11 @@ def classify_intensity(items):
 #: 提示词里必须写死的禁改清单。来源：translation_polish.md 策略一步骤 3 +
 #: polish/README.md 实测注意（裸 % 在 safe_text=False 下直接崩溃）。
 DO_NOT_TOUCH = [
-    "`{tag}` 文本标签（`{i}` `{b}` `{w}` `{cps=…}` 等）—— 一个字符都不许动",
-    "`[var]` / `[var!t]` 插值及其转换标志 —— 不许改写、不许增删",
-    "`%%`（百分号必须成对）—— 裸 `%` 在 `config.safe_text=False` 下显示到该行直接崩溃",
-    "`\\n` `\\\"` `[[` 等转义符 —— 不许擅自展开或删除",
-    "行号、`# game/...` 路径注释、`translate` 块结构 —— 只改译文内容",
+    "`{tag}` 文本标签（`{i}` `{b}` `{w}` `{cps=…}` 等）—— 一字不动",
+    "`[var]` / `[var!t]` 插值及转换标志 —— 不改不增删",
+    "`%%` 必须成对（裸 `%` 会崩）",
+    "`\\n` `\\\"` `[[` 等转义符 —— 不展开不改写",
+    "行号、`# game/...` 注释、`translate` 块结构 —— 只改译文",
 ]
 
 
@@ -583,7 +584,7 @@ def glossary_hits_for_items(pairs, items, limit=None):
 def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
                   glossary_hint, context_hint=None, allow=frozenset(),
                   tl_hint=None, intensity="normal", control=False,
-                  style_card=None, glossary_hits=None):
+                  style_card=None, glossary_hits=None, target_lang=None):
     """生成一批的提示词：AI 拿到就能直接开工，不用再去翻流程文档。
 
     2026-10-18 从"机翻矫正表"改为"连续剧本审稿"。旧版把每行渲染成
@@ -593,12 +594,15 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
     并明确允许"不改"。
 
     2026-10-27 升级为**母语流畅档**（translation_polish.md 策略一，新默认）：
-    标准 = 简体中文母语者读着流畅，无文学性要求；读着不像母语者写的才改，
+    标准 = 目标语母语者读着流畅，无文学性要求；读着不像母语者写的才改，
     且允许更主动的重写（语序重组/增删连接词/拆分长句）；只做一轮。
     若传入 ``context_hint``（<项目根>/.cache/polish/context.md 的路径），
     prompt 会指示先读其中的章节核心再通读剧本。低扰动审校档（策略一B）未单独
     设模板：需要时把本函数"标准"段手改为"大部分保持原样"即可。
     """
+    tlabel = prompt_lang_label(target_lang)
+    zh = (not target_lang) or is_chinese_target(target_lang)
+    L = tlabel if zh else tlabel + " "  # 非中文名与后续汉字分隔
     lines = []
     if control:
         lines.append(f"# 审稿控制样本（{len(items)} 条）\n")
@@ -614,105 +618,74 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
         lines.append("⚠️ 本批是某场景被切开的一部分：与相邻批属同一场景，"
                      "术语与角色语气必须保持一致。")
     lines.append("")
-    lines.append("## 重读节拍（每 2 批，防长会话漂移）")
-    lines.append("本文件是本批唯一的判断依据。同一会话连跑时，**每审完 2 批就回到本文件"
-                 "重读三处：「你的角色」+「标准」两段、"
-                 "下方「语义方向 / 口语化 / 语域 / 梗」那组红线、「禁止改动」段**"
-                 "（重读，不是扫一眼标题）再开下一批。")
-    lines.append("长会话会往三个方向漂：读着别扭才改 → 逐行找茬；口语基调 → 书面腔回流；"
-                 "拿不准就不改 → 凑改动。发现自己往任一方向漂，先按本文件的标准复位再动笔。")
-    lines.append("重读只算判断材料，不额外产出内容：仍然只交 fixes.json。\n")
+    lines.append("## 重读节拍（每审完 2 批）：重读本提示词「你的角色」「行为红线」「禁止改动」再开下一批。\n")
     if context_hint:
         lines.append("## 全局上下文")
         lines.append(f"先读 `{context_hint}` 的「章节核心」（每章 2-4 条：主线/情节/"
                      "人物/专名/语气），用它把握全篇口吻与专名，再读本批剧本；")
         lines.append("未出现的章节不要据此增删内容。\n")
     lines.append("## 你的角色")
-    lines.append("你是这段剧本的**本地化译者**（英→中），不是给中文挑刺的审稿人。"
-                 "判断标准不是「中文写得好不好」，而是「这句话在中文里、对这个角色、"
-                 "在这个场合，会不会这么说」——语用对等优先于文字漂亮。下面按场景给出"
-                 "连续对白，请像排戏一样通读，判断哪里**本地化没做到位**。")
+    lines.append(f"你是这段剧本的**本地化译者**（源语→{L}）：{L}母语者读着流畅、"
+                 "像这个角色在这个场合会说的话，就达标。按场景通读整批，只改不达标的地方。")
     lines.append("")
     level = intensity if intensity in INTENSITY_LEVELS else "normal"
     if level == "dense":
-        lines.append("**标准（本批翻译腔密集）**：这批里大片句子带着同一种书面/翻译腔，"
-                     "是**段级问题**——逐行微调改不动整段口吻，允许按场景**整段重写**"
-                     "措辞与语序，让它读起来是自然口语。")
-        lines.append("- 放开的是「改多少」，不是「能不能改语义」：语义方向、剧情信息、"
-                     "术语、角色语域、只做一轮的底线**全部不变**。")
+        lines.append("**力度 dense**：本批翻译腔成片，是**段级问题**——可按场景**整段重写**"
+                     "措辞与语序。语义方向、剧情信息、术语、语域、只做一轮不变。")
     elif level == "low":
-        lines.append("**标准（本批仅零星疑点）**：大部分句子是好的，**保持原样**；"
-                     "只改确实读着别扭的少数行，拿不准就不改。")
-        lines.append("- 这是防守式最小改动档，宁可少改——禁止为了「显得在干活」而凑改动。")
+        lines.append("**力度 low**：大部分句子是好的，**保持原样**；只改确实读着别扭的少数行。"
+                     "（防守式最小改动：宁可少改。）")
     else:
-        lines.append("**标准：读着别扭、不像母语者写的才改——先求流畅，再求语用对位。**")
-        lines.append("- 不顺（语序生硬、词不达意、冗余、语气与角色不符、和前后句不连贯）"
-                     "→ 主动改：语序重组、增删连接词、拆分过长的句子都可以。")
-        lines.append("- 已经顺、像母语者写的 → **保持原样**，不要为了文采去动它。")
-        lines.append("- 逐句找茬式改写会让通顺的句子变差——这是润色的头号副作用。")
+        lines.append("**标准**：读着别扭、不像母语者写的才改；已经顺的**保持原样**。"
+                     "不顺（语序生硬、不连贯、语气不符）→ 语序重组、增删连接词、拆长句。")
     lines.append("")
-    lines.append("## 语用检查（挑不出语病、但仍然不对位的地方）")
-    lines.append("本地化的判据不只是通顺。下面这几类错位**读着很顺但意思或关系变了**，"
-                 "是审稿人视角最容易漏的：")
+    lines.append("## 语用检查：三问")
+    lines.append("每句先过三问；三问都过 = 不用改；任一不过才动笔：")
+    lines.append("多角色对话场三问全做；纯旁白/独白只做「场合对吗」；"
+                 "承接性短句（应答/反问/省略）先回看前 1~3 条再做「接得上吗」。")
     lines.extend(pragmatics_for_prompt())
+    lines.append("")
     if style_card:
-        lines.append("")
-        lines.append("## 风格卡（本项目硬规则，压过下面的默认判断）")
-        lines.append("以下是用户为本项目定下的文风规则。与下面「默认口语化」等默认判断"
-                     "冲突时**以本卡为准**，尤其是「语体」「称谓与敬语」两条——"
-                     "本卡说了算，不要用通用口味覆盖它：")
-        lines.append("")
+        lines.append("## 风格卡（本项目硬规则，冲突时**以本卡为准**）")
         lines.append(style_card.strip())
         lines.append("")
-    lines.append("- **语义方向不得翻转**：主动↔被动、肯定↔否定、主语/施受对象"
-                  "必须与旧译文一致——旧译文措辞可以别扭，语义方向默认是对的。")
-    lines.append("- **默认口语化**：台词和旁白都优先按口语翻译，语气词/短句是味道，不要抹掉；"
-                  "不要把口语台词写得文绉绉（“随即/不禁/顿时”这类没必要的书面词、四字格堆叠、"
-                  "顺滑化改写都算）；原文本身书面（正式文书、系统文案）才跟随书面语体，不算文绉绉。")
-    lines.append("- 例：『随即』→『马上』；『进行确认』→『确认』；"
-                  "『对于…来说』→『对…来说』；『值得注意的是』→直接删。")
-    lines.append("- **语域跟随角色**：口语化是对白的默认基调，不是一刀切。教授、贵族、"
-                  "官僚、古人等角色，或书信/独白/正式文书语境，本就该用书面语——命中"
-                  "书面词候选也应判「不用改」，看说话人是谁、什么场合，别机械改口语。")
-    lines.append("- **口语化 ≠ 网络梗**：用自然的日常口语，不要改用短视频热词、弹幕腔、"
-                  "时下流行梗（游戏是长线产品，梗过期很快，两年后就尬）。")
-    lines.append("- **习语不逐字直译**：英语习语/俚语/口语套话（so what are we thinking、"
-                  "gets the better of you、no promises 这类）必须对照原意意译成等效中文说法；"
-                  "逐字硬翻产出的是「语法通顺但语境错位」的句子——中文侧读着顺，筛行器抓不到，"
-                  "最容易漏改，遇到口语套话多想一层它在说什么。")
-    lines.append("- **隐含信息不显化**：原文靠语气、反问、省略、反讽让读者自己判断的，"
-                  "不要改成明说；作者故意留的模糊不要锁定成单一解读；双关先想等效重造，"
-                  "实在不行在同场景别行补偿，不要只译一层意思。也不加原文没有的情绪点评。")
-    lines.append("- **不要 AI 套话**：删掉「此外/至关重要/值得注意的是/总的来说/由此可见」"
-                  "这类衔接与总结；不要「不仅…而且…」「不是…而是…」的空排比；不要给普通"
-                  "动作加「深刻/极大/充分」这类副词。句子长短可以不齐，不必每句都写完整主谓。")
-    guard = ("- **语义敏感改动先读原文**：要改写方向、方位、施受、肯否、指代相关"
-             "的措辞，或怀疑语义本身有错时，先到 tl 文件读该行上方 `#` 注释里的"
-             "英文原文核对再动笔；无把握就跳过，语义兜底交给轮末全量审计。")
+    if zh:
+        oral = ("- **默认口语化**：留语气词、短句；书面词换掉——『随即』→『马上』；"
+                "『进行确认』→『确认』；不要把口语台词写得文绉绉。原文本身书面才跟随书面语体。")
+        register = ("- **语域跟随角色**：教授/贵族/官僚/古人，或书信/正式文书，用书面语"
+                    "——命中书面词也判「不用改」，别一刀切改口语。")
+        ai_filler = "- **不要 AI 套话**：删『此外/值得注意的是/总的来说』、空排比、『深刻/极大』类副词。"
+    else:
+        oral = (f"- **默认口语化**：用{L}的日常口语——留语气词、短句，别写成书面文章；"
+                "原文本身正式才用正式语体。")
+        register = ("- **语域跟随角色**：教授/贵族/官僚/古人，或书信/正式文书，用正式语体"
+                    "——别一刀切改口语。")
+        ai_filler = f"- **不要 AI 套话**：删套话衔接、空排比、空泛程度副词（按{L}的惯用套话判断）。"
+    lines.append("## 行为红线")
+    lines.append("- **语义方向不得翻转**：主动↔被动、肯定↔否定、主语/施受对象与旧译文一致。")
+    lines.append(oral)
+    lines.append(register)
+    lines.append("- **口语化 ≠ 网络梗**：不用过时热词或网络流行语（游戏是长线产品）。")
+    lines.append(f"- **习语不逐字直译**：按原意说成等效{L}。")
+    lines.append("- **隐含信息不显化**：反问/省略/反讽留白照旧；双关先等效重造，不加括注。")
+    lines.append(ai_filler)
+    guard = ("- **语义敏感改动先读原文**：改方向/施受/肯否/指代前，读该行上方 `#` 英文原文；"
+             "无把握就跳过（语义兜底交给轮末全量审计）。")
     if tl_hint:
         guard += f"tl 根目录：`{tl_hint}`。"
     lines.append(guard)
-    lines.append("- **只做一轮**：通读完全批后一次性输出，不要反复推敲旧译文。")
-    lines.append("禁止增删剧情信息（不要加原文没有的细节，也不要丢原文有的）。\n")
-    lines.append("## 已否决的做法（实测推翻，永不执行）")
-    lines.append("下面这些写法看起来都像在「去翻译腔 / 去 AI 味」，实际把稿子改坏，"
-                 "已在实测里被推翻。**不是建议，是禁令**；依据等级标在括号里"
-                 "（实测 / 经验），别自行放宽：")
-    lines.extend(banned_for_prompt())
+    lines.append("- **只做一轮**：通读整批后一次输出；禁止增删剧情信息。")
+    lines.append("")
+    lines.append("## 已否决的做法（永不执行）")
+    lines.extend(rule for rule in banned_for_prompt()
+                 if zh or "四字格与成语" not in rule)
     lines.append("")
     lines.append("## 怎么读这批")
-    lines.append("每条只给**译文**——语病、语序、冗余、语气这类问题，读中文就能判断。")
-    lines.append("标了 `⚠` 的那几条额外给了**原文**：它们有外文残留或长度异常，"
-                 "属于语义与完整性问题，**必须对照原文改，不要猜**。")
-    lines.append("没标 `⚠` 的行若你觉得信息不足以判断，就跳过它，不要硬改。")
-    lines.append("行尾带 `⤴ 前` / `⤵ 后` 的是**上下文台词**（相邻行，不是本批待改行）："
-                 "只用来判断这句接得顺不顺，**不要**给上下文行产出改动。\n")
-    lines.append("## 可以做的")
-    lines.append("- 让别扭的句子自然、符合中文口语")
-    lines.append("- 让语气贴合说话人（角色性格、身份、亲疏远近）")
-    lines.append("- 让相邻两句**连贯**：承接、递进、语气呼应，读下来一气呵成")
-    lines.append("- 修正语法与用词错误")
-    lines.append("")
+    lines.append("每条只给**译文**；标了 `⚠` 的那几条另给**原文**（有外文残留或长度异常），"
+                 "必须对照原文改，不要猜。")
+    lines.append("没标 `⚠` 的行若信息不足以判断，就跳过它，不要硬改。")
+    lines.append("行尾带 `⤴ 前` / `⤵ 后` 的是**上下文台词**：只用来判断接得顺不顺，"
+                 "**不要**改它们。\n")
     lines.append("## 禁止改动（改了就会崩或显示错）")
     for d in DO_NOT_TOUCH:
         lines.append(f"- {d}")
@@ -745,8 +718,7 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
     lines.append("只给 `fixes.json` 的内容——一个 JSON 对象，键是 `file:line`，"
                  "值是**改动后**的整行译文。")
     lines.append("")
-    lines.append("**只列出真正改动过的行；判断为「不用改」的句子不要出现。**"
-                 "（`merge_polish.py` 用条目池补齐锚点，漏掉的行默认保持原样。）")
+    lines.append("**只列出真正改动过的行；判断为「不用改」的句子不要出现。**")
     lines.append("")
     lines.append("```json")
     lines.append("{")
@@ -762,15 +734,11 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
                  "下面五个里选——自造类别一律归入「待核」，不落成新类别"
                  "（否则保留率/误报率这些数就不可比了）：")
     lines.extend(labels_for_prompt())
-    lines.append("`fixes.json` 只放改动行，`judgements.json` 只放未改动判定，两者不要混。"
-                 "缺这份台账也能回填，但「误报率 / 保留率」就统计不出来，"
-                 "下一轮无法判断筛行器准不准。")
+    lines.append("`fixes.json` 只放改动行，`judgements.json` 只放未改动判定，两者不要混。")
     lines.append("")
-    lines.append(f"共 {len(items)} 条待读。**你只产出 fixes.json（+ 可选 judgements.json）**"
-                 "——结构门"
-                 "（merge_polish）→ 语义抽检（review_fixes）→ 回填（apply）→ 账本，"
-                 "全部由分发者统一执行。不要自己跑 apply、不要改账本、不要动 tl 文件，"
-                 "也不需要读技能文档：本 prompt 已含全部所需指令。")
+    lines.append(f"共 {len(items)} 条待读。**你只产出 fixes.json（+ 可选 judgements.json）**；"
+                 "结构门 → 语义抽检 → 回填 → 账本，全部由分发者统一执行。"
+                 "不要自己跑 apply、不要改账本、不要动 tl 文件。")
     lines.append("")
     lines.append("## 剧本")
     lines.append("")
@@ -784,6 +752,9 @@ def main():
     ap.add_argument("--pool", required=True,
                     help="extract_say.py 输出的条目池 JSON")
     ap.add_argument("--tl", help="tl 目录（用于回扫场景 label；不给则按文件顺序切批）")
+    ap.add_argument("--lang", default=None,
+                    help="目标语言：语言码或语言名（默认从 --tl 路径的末段推断，如 "
+                         "game/tl/japanese → Japanese；推断不出时按中文）")
     ap.add_argument("--candidates", nargs="*", default=[],
                     help="筛行器输出的 JSON（只润这些行）；不给则润整个池")
     ap.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
@@ -815,6 +786,12 @@ def main():
     ap.add_argument("--no-skip-unchanged", action="store_true",
                     help="关闭增量续跑：默认跳过「内容未变、且批次已全部 consumed」的文件")
     args = ap.parse_args()
+
+    target_lang = None
+    if getattr(args, "lang", None):
+        target_lang = resolve_language(args.lang)
+    elif args.tl:
+        target_lang = resolve_language(Path(args.tl).name)
 
     entries = json.loads(Path(args.pool).read_text(encoding="utf-8-sig"))
     if not isinstance(entries, list):
@@ -1024,7 +1001,7 @@ def main():
                           glossary_hint, context_hint, allow,
                           tl_hint=str(args.tl) if args.tl else None,
                           intensity=level, style_card=style_card,
-                          glossary_hits=hits or None),
+                          glossary_hits=hits or None, target_lang=target_lang),
             encoding="utf-8")
 
         state.setdefault("batches", []).append({
@@ -1086,7 +1063,7 @@ def main():
                                   glossary_hint, context_hint, allow,
                                   tl_hint=str(args.tl) if args.tl else None,
                                   intensity="normal", control=True,
-                                  style_card=style_card),
+                                  style_card=style_card, target_lang=target_lang),
                     encoding="utf-8")
                 state["control"] = {
                     "json": f"{stem}.json",

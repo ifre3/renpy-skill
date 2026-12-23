@@ -61,6 +61,63 @@ def _e(file, line, scene_hint=None, char="", orig="Hi", trans="嗨"):
     return d
 
 
+class TestPromptTargetLanguage(unittest.TestCase):
+    """中文提示词只替换目标语判据，不把中文例句发给非中文目标。"""
+
+    def test_default_keeps_chinese_examples(self):
+        prompt = P.render_prompt(1, [_e("a.rpy", 1, "s1")], ["s1"],
+                                 False, [], [], None)
+        self.assertIn("中文母语者", prompt)
+        self.assertIn("『随即』→『马上』", prompt)
+
+    def test_non_chinese_target_has_no_chinese_style_examples(self):
+        prompt = P.render_prompt(1, [_e("a.rpy", 1, "s1", trans="こんにちは")],
+                                 ["s1"], False, [], [], None,
+                                 target_lang="Japanese")
+        self.assertIn("Japanese 母语者", prompt)
+        self.assertNotIn("『随即』→『马上』", prompt)
+        self.assertNotIn("四字格与成语", prompt)
+        self.assertIn("接得上吗", prompt)
+
+    def test_translation_prompt_keeps_chinese_for_chinese_target(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        path = Path(_TOOLS, "translate", "autotranslate.py")
+        spec = spec_from_file_location("autotranslate_prompt_test", path)
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        prompt = module.build_system_prompt("English", "Simplified Chinese")
+        self.assertIn("用中文短句", prompt)
+        self.assertIn("真的", prompt)
+
+    def test_translation_prompt_removes_chinese_examples_for_other_target(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        path = Path(_TOOLS, "translate", "autotranslate.py")
+        spec = spec_from_file_location("autotranslate_prompt_test_other", path)
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        prompt = module.build_system_prompt("English", "Japanese")
+        self.assertIn("将English翻译为Japanese", prompt)
+        self.assertIn("目标语言译文", prompt)
+        for phrase in ("用中文短句", "汉字较宽", "对应的中文词", "真的", "嗨，"):
+            self.assertNotIn(phrase, prompt)
+
+    def test_cli_lang_writes_target_to_prompt(self):
+        with tempfile.TemporaryDirectory() as d:
+            pool = Path(d, "pool.json")
+            pool.write_text(json.dumps([_e("a.rpy", 1, "s1")], ensure_ascii=False),
+                            encoding="utf-8")
+            old = sys.argv
+            sys.argv = ["plan_batches.py", "--pool", str(pool),
+                        "--lang", "japanese", "-o", str(Path(d, "polish"))]
+            try:
+                P.main()
+            finally:
+                sys.argv = old
+            prompt = Path(d, "polish", "batch_001.prompt.md").read_text(
+                encoding="utf-8")
+            self.assertIn("Japanese 母语者", prompt)
+
+
 class TestSceneSegmentation(unittest.TestCase):
     """以场景为边界切段，同一场景的多次出现算多段。"""
 
@@ -966,6 +1023,15 @@ class TestPromptInjectsCriteria(unittest.TestCase):
         md = self._md()
         self.assertIn("语用检查", md)
         self.assertIn(PC.PRAGMATIC_CHECKS[0][0], md)
+
+    def test_pragmatic_questions_injected(self):
+        """三问机制常驻提示词（小模型档只给三问 + 八维名速查）。"""
+        md = self._md()
+        self.assertEqual(len(PC.PRAGMATIC_QUESTIONS), 3)
+        for q, _ in PC.PRAGMATIC_QUESTIONS:
+            self.assertIn(q, md)
+        # 默认不展开八维解释（省 token、防指令稀释），只留名字
+        self.assertNotIn(PC.PRAGMATIC_CHECKS[-1][1], md)
 
     def test_judgements_and_labels_present(self):
         md = self._md()

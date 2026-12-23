@@ -155,21 +155,31 @@ PRAGMATIC_CHECKS = (
     ("会话含义", "原文的暗示、反讽、留白，是否仍由读者自己推出；"
                  "改成明说就是替作者下结论"),
     ("语气强度", "祈使/请求/抱怨/撒娇的力度是否等同；软话译硬、硬话译软都算错位"),
-    ("礼貌与面子", "道歉、拒绝、请求的面子补偿有没有保留；中文常靠语气词承担，"
+    ("礼貌与面子", "道歉、拒绝、请求的面子补偿有没有保留；常靠语气词/助词承担，"
                    "抹掉语气词等于取消礼貌"),
     ("话轮衔接", "接话方式（附和/反问/打断/沉默）是否符合场景节奏；"
                  "每句都接得严丝合缝反而不像真人对话"),
     ("语境错位", "语法通顺但「这话在这种场合没人说」——习语、套话、称呼、"
                  "行业黑话的误用"),
+    ("语境合理", "这句话对这个说话人、这个听者、这个场合是否成立；承接性短句"
+                 "（应答/反问/指代/称呼）要对照同场前后 1~3 条话轮再判，"
+                 "单句通顺不等于语境合理"),
+)
+
+# ── 语用三问：常驻机制（小模型档只给这三问 + 八维名速查，不摊开解释） ──
+# 每句先过三问；三问都过 = 不改。细则按「按场景取用」表只在命中时展开：
+#   多角色对话场 → 三问全做；独白/旁白场 → 只做「场合对吗」；
+#   承接性短句（应答/反问/省略）→ 只做「接得上吗」并回看前后 1~3 条。
+PRAGMATIC_QUESTIONS = (
+    ("接得上吗", "这句是应答/反问/指代/省略句 → 回看前 1~3 条再判，接不上就是错"),
+    ("人对吗", "称呼、敬语、语气强度：这个说话人，对这个听者，会这么说话吗"),
+    ("场合对吗", "这个场景（谁在场、刚发生什么）里，会有人说这话吗；习语/套话按原意说"),
 )
 
 
 def banned_for_prompt():
-    """渲染成提示词段落（`禁止` + 依据等级 + 理由）。"""
-    out = []
-    for p in BANNED_PRACTICES:
-        out.append(f"- **{p['name']}**（{p['evidence']}）：{p['ban']}。{p['why']}")
-    return out
+    """渲染成提示词段落：只要行为禁令（缘由/证据留在文档，不进提示词）。"""
+    return [f"- **{p['name']}**：{p['ban']}" for p in BANNED_PRACTICES]
 
 
 def labels_for_prompt():
@@ -177,5 +187,16 @@ def labels_for_prompt():
     return [f"- `{k}`（{v['zh']}）：{v['rule']}" for k, v in JUDGE_LABELS.items()]
 
 
-def pragmatics_for_prompt():
-    return [f"- **{name}**：{rule}" for name, rule in PRAGMATIC_CHECKS]
+def pragmatics_for_prompt(detailed=False):
+    """语用检查段落：三问常驻 + 八维名速查。
+
+    默认（小模型档）**不展开八维解释、不堆案例**——三问是机制，能判；
+    八维名只做按需查表的索引。``detailed=True`` 时把八维规则原文也铺开（旧版）。
+    """
+    out = [f"- **{q}**：{rule}" for q, rule in PRAGMATIC_QUESTIONS]
+    if detailed:
+        out.append("按需查的维度：")
+        out.extend(f"- **{name}**：{rule}" for name, rule in PRAGMATIC_CHECKS)
+    else:
+        out.append("按需查：" + " / ".join(name for name, _ in PRAGMATIC_CHECKS) + "。")
+    return out

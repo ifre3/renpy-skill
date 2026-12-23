@@ -138,3 +138,23 @@ def resolve_tl_lang(project, lang=None):
 def resolve_tl_dir(project, lang=None):
     """项目 + 语言码 → `game/tl/<lang>` 路径。不校验存在，交给调用方报错。"""
     return _game_dir(project) / "tl" / resolve_tl_lang(project, lang)
+
+
+# 提示词用中文撰写；这里仅判断哪些目标可沿用中文专属例句。
+_CHINESE_TARGET_ALIASES = frozenset({
+    "schinese", "tchinese", "chinese", "zh", "zh-cn", "zh_cn",
+    "zh-hans", "zh-hant", "zh-tw", "zh_tw",
+    "simplified chinese", "traditional chinese",
+})
+
+
+def is_chinese_target(value):
+    """语言码或展示名是否指中文目标。"""
+    return str(value or "").strip().lower() in _CHINESE_TARGET_ALIASES
+
+
+def prompt_lang_label(value):
+    """目标语言在中文提示词中的称呼；缺省沿用中文。"""
+    if not value or is_chinese_target(value):
+        return "中文"
+    return resolve_language(str(value).strip())

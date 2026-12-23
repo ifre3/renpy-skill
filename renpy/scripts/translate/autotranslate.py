@@ -63,7 +63,7 @@ for p in (_HERE, _TOOLS, _BACKUP_DIR, _CHECKS_DIR):
 
 from check_untranslated import scan_file, collect_rpy_files, has_real_text  # noqa: E402
 from backup import atomic_write_text  # noqa: E402
-from lang_names import resolve_language  # noqa: E402
+from lang_names import is_chinese_target, resolve_language  # noqa: E402
 from rpy_syntax import (  # noqa: E402
     encode_rpy_string_content,
     iter_bracket_spans,
@@ -417,6 +417,44 @@ SYSTEM_PROMPT_TEMPLATE = """你是专业的 Galgame/视觉小说字幕翻译。�
 - 不要加任何解释、Markdown、代码块标记
 - 输入 [{{"id":0,"text":"Hi, {{{{P1}}}}name{{{{P2}}}}..."}}]
 - 输出 [{{"id":0,"text":"嗨，{{{{P1}}}}名字{{{{P2}}}}……"}}]"""
+
+
+def build_system_prompt(source, target):
+    """按目标语言组装翻译系统提示词。
+
+    保留中文指令；非中文目标只替换中文专属规则和例句。
+    """
+    prompt = SYSTEM_PROMPT_TEMPLATE.format(source=source, target=target)
+    if is_chinese_target(target):
+        return prompt
+    prompt = prompt.replace(
+        "用中文短句、停顿、语气词（啊、呢、嘛、吧、哦），让台词自然",
+        f"按 {target} 的表达习惯安排句长、停顿与语气，让台词自然",
+    )
+    prompt = prompt.replace(
+        "旁白用第一人称口吻（中文习惯），保留角色的吐槽、自嘲、幽默感",
+        "旁白保持第一人称口吻，保留角色的吐槽、自嘲、幽默感",
+    )
+    prompt = prompt.replace(
+        "中文相对英文通常更短，但对白别比原文明显长",
+        "译文可长可短，但对白别比原文明显长",
+    )
+    prompt = prompt.replace("汉字较宽，长译法会撑破固定尺寸控件",
+                           "长译法会撑破固定尺寸控件")
+    prompt = prompt.replace("不要直译英文语法结构", f"不要直译{source}语法结构")
+    prompt = prompt.replace("位置对应到翻译后的中文内容上", "位置对应到译文内容上")
+    prompt = prompt.replace("强调对应的中文词", "强调对应的译词")
+    prompt = prompt.replace(
+        '- 示例：原文 "It was {{P1}}really{{P2}} good." -> 译文 "{{P1}}真的{{P2}}很好。"\n'
+        '- 示例：原文 "She is {{P1}}my{{P2}} friend." -> 译文 "她是{{P1}}我的{{P2}}朋友。"',
+        '- 把开闭标签移到译文对应语义的起止位置，不按源文词序硬套',
+    )
+    prompt = prompt.replace(
+        '- 输入 [{"id":0,"text":"Hi, {{P1}}name{{P2}}..."}]\n'
+        '- 输出 [{"id":0,"text":"嗨，{{P1}}名字{{P2}}……"}]',
+        '- 输入和输出均为同结构的 JSON 数组，text 写目标语言译文并保留占位符',
+    )
+    return prompt
 
 
 def call_api(cfg, system_prompt, user_content):
@@ -1105,8 +1143,8 @@ def cmd_translate(args):
     total_batches = len(batches)
     print(f"分批: {total_batches} 批\n")
 
-    system_prompt = SYSTEM_PROMPT_TEMPLATE.format(
-        source=cfg["source_language"], target=cfg["target_language"]
+    system_prompt = build_system_prompt(
+        cfg["source_language"], cfg["target_language"]
     )
 
     success = 0
