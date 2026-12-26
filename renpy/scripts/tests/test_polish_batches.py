@@ -85,9 +85,13 @@ class TestPromptTargetLanguage(unittest.TestCase):
         spec = spec_from_file_location("autotranslate_prompt_test", path)
         module = module_from_spec(spec)
         spec.loader.exec_module(module)
-        prompt = module.build_system_prompt("English", "Simplified Chinese")
-        self.assertIn("用中文短句", prompt)
-        self.assertIn("真的", prompt)
+        prompt = module.build_plain_system_prompt("English", "Simplified Chinese")
+        self.assertIn("English", prompt)
+        self.assertIn("Simplified Chinese", prompt)
+        self.assertIn("贴合语境", prompt)
+        # 不举具体标签名例子，防止小模型给原文没有的句子硬加 {color}/{i} 标签
+        for tag_name in ("{i}", "{/i}", "{color", "{s}"):
+            self.assertNotIn(tag_name, prompt)
 
     def test_translation_prompt_removes_chinese_examples_for_other_target(self):
         from importlib.util import module_from_spec, spec_from_file_location
@@ -95,11 +99,12 @@ class TestPromptTargetLanguage(unittest.TestCase):
         spec = spec_from_file_location("autotranslate_prompt_test_other", path)
         module = module_from_spec(spec)
         spec.loader.exec_module(module)
-        prompt = module.build_system_prompt("English", "Japanese")
-        self.assertIn("将English翻译为Japanese", prompt)
-        self.assertIn("目标语言译文", prompt)
-        for phrase in ("用中文短句", "汉字较宽", "对应的中文词", "真的", "嗨，"):
-            self.assertNotIn(phrase, prompt)
+        prompt = module.build_plain_system_prompt("English", "Japanese")
+        self.assertIn("English", prompt)
+        self.assertIn("Japanese", prompt)
+        self.assertNotIn("Simplified Chinese", prompt)
+        for tag_name in ("{i}", "{/i}", "{color", "{s}"):
+            self.assertNotIn(tag_name, prompt)
 
     def test_cli_lang_writes_target_to_prompt(self):
         with tempfile.TemporaryDirectory() as d:
@@ -1145,6 +1150,23 @@ class TestGlossaryHitInjection(unittest.TestCase):
             ws.append(["Bright", "觉醒者", ""])
             wb.save(path)
             self.assertEqual(P.load_glossary_pairs(path), [("Bright", "觉醒者")])
+
+    def test_glossary_json_preferred_and_loaded(self):
+        with tempfile.TemporaryDirectory() as d:
+            gpath = os.path.join(d, "glossary.json")
+            with open(gpath, "w", encoding="utf-8") as f:
+                f.write('{"Yokubo": "保留原文", "Bright": "觉醒者"}')
+            # 同时存在 xlsx 名称文件时也优先选 glossary.json
+            open(os.path.join(d, "术语表.xlsx"), "wb").close()
+            self.assertEqual(P.find_glossary(d), gpath)
+            pairs = P.load_glossary_pairs(gpath)
+            self.assertIn(("Yokubo", "保留原文"), pairs)
+            self.assertIn(("Bright", "觉醒者"), pairs)
+            items = [_e("a.rpy", 1, orig="Yokubo smiled", trans="Yokubo 笑了")]
+            md = P.render_prompt(1, items, ["s1"], False, [], [], gpath,
+                                 glossary_hits=[("Yokubo", "保留原文")])
+            self.assertIn("保留原文不译", md)
+            self.assertNotIn("回写进去", md)
 
 
 if __name__ == "__main__":

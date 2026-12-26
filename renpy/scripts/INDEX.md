@@ -55,12 +55,13 @@
 
 | 文件 | 用途 | CLI |
 |------|------|-----|
-| `autotranslate.py` | autotranslate.py — Ren'Py TL 增量批量翻译工具（统一管线） | — |
+| `autotranslate.py` | autotranslate.py — Ren'Py TL 增量批量翻译工具（纯文本管线） | — |
 | `fix_missing_tags.py` | fix_missing_tags.py — 修复译文中丢失的 Ren'Py 文本标签 | `fixtags` |
 | `fix_translation_comments.py` | TL 注释行英文检测与恢复工具 | `fixcomments` |
 | `image_text.py` | 图片烧录文字：rpa 图片上的文字不是字符串，translate 块碰不到；默认只读盘点，替换图片需用户明确授权。 | `imagetext` |
 | `patch_glyphs.py` | patch_glyphs.py — 给字体补齐译文里缺失的字形（字体缺字根因的治本修复）。 | — |
 | `patch_renpy_say.py` | patch_renpy_say.py — 用外部 CSV 匹配规则替换 Ren'Py game/ 下 renpy.say() 中的硬编码英文文本 | `patchsay` |
+| `plain_text.py` | plain_text.py — autotranslate 纯文本模式的内部辅助函数。 | — |
 | `sync_namebox_translation.py` | 角色名字框翻译工具 | `namebox` |
 
 ## polish/ — 译文润色管线

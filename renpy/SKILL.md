@@ -1,6 +1,6 @@
 ---
 name: renpy
-version: 1.2.1
+version: 1.3.0
 description: "Ren'Py 视觉小说技能：汉化翻译、润色质检、术语锁、字体补字、打包分发、解包存档、写游戏（含线性模式）与排错。要汉化 galgame、修字体方块、给沙盒加线性模式、打包 APK、解包 rpa 或加画廊时用它。Ren'Py localization / VN translation."
 compatibility: "renpy>=7.4（>=8.0 为完整验证范围；7.x 走发行版自带解释器验证）"
 metadata:

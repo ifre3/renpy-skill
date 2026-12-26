@@ -12,6 +12,7 @@
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -128,6 +129,47 @@ class TestCliSurface(unittest.TestCase):
         data = json.loads(r.stdout.decode("utf-8"))
         for key in ("scripts", "subcommands", "all_checks", "references", "test_cases"):
             self.assertIn(key, data)
+
+
+class TestTCheckCommand(unittest.TestCase):
+    def _make_project(self, tmp, with_glossary=False, body=None):
+        tld = os.path.join(tmp, "game", "tl", "schinese")
+        os.makedirs(tld, exist_ok=True)
+        text = body if body is not None else 'translate schinese strings:\n    old "Start"\n    new "开始"\n'
+        with open(os.path.join(tld, "strings.rpy"), "w", encoding="utf-8") as f:
+            f.write(text)
+        if with_glossary:
+            import json
+            with open(os.path.join(tmp, "glossary.json"), "w", encoding="utf-8") as f:
+                json.dump({"Start": "开始"}, f, ensure_ascii=False)
+        return tld
+
+    def test_tcheck_help_and_missing_args(self):
+        self.assertEqual(_run(["tcheck", "--help"]).returncode, 0)
+        self.assertEqual(_run(["tcheck"]).returncode, 2)
+
+    def test_tcheck_accepts_root_and_tl_dir_and_skips_missing_glossary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tld = self._make_project(tmp, with_glossary=False)
+            r1 = _run(["tcheck", tmp])
+            out1 = (r1.stdout + r1.stderr).decode("utf-8", "replace")
+            self.assertEqual(r1.returncode, 0, out1)
+            self.assertIn("跳过", out1)
+            self.assertIn("三检汇总", out1)
+            r2 = _run(["tcheck", tld])  # 不传 -l 也应自动识别目录名 schinese
+            self.assertEqual(r2.returncode, 0, (r2.stdout + r2.stderr).decode("utf-8", "replace"))
+
+    def test_tcheck_runs_termlock_and_returns_1_on_real_issue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_project(tmp, with_glossary=True)
+            r_ok = _run(["tcheck", tmp, "-l", "schinese"])
+            self.assertEqual(r_ok.returncode, 0, (r_ok.stdout + r_ok.stderr).decode("utf-8", "replace"))
+
+        with tempfile.TemporaryDirectory() as tmp2:
+            bad_body = 'translate schinese strings:\n    old "{b}Start{/b}"\n    new "开始"\n'
+            self._make_project(tmp2, with_glossary=True, body=bad_body)
+            r_bad = _run(["tcheck", tmp2])
+            self.assertEqual(r_bad.returncode, 1, (r_bad.stdout + r_bad.stderr).decode("utf-8", "replace"))
 
 
 if __name__ == "__main__":

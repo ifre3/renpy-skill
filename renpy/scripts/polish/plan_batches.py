@@ -476,12 +476,12 @@ def _script_block(items, allow=frozenset()):
 
 
 def find_glossary(project_root):
-    """探测术语表：术语表.xlsx（make_glossary.py 产物）优先于 翻译结果.md。
+    """探测术语表：glossary.json 优先，其次 术语表.xlsx、翻译结果.md。
 
-    实测教训：拿 .cache 里的 glossary_draft 核对覆盖会漏掉 2/3 条目（16 vs 47），
-    因为 draft 只是取证中间产物，定稿在 xlsx。润色必须看定稿。
+    统一推荐单一 glossary.json（扁平 {src: dst}）：机翻、润色切批与 termlock
+    三处共用同一份，不再要求同时维护多份文件。
     """
-    for name in ("术语表.xlsx", "翻译结果.md"):
+    for name in ("glossary.json", "术语表.xlsx", "翻译结果.md"):
         p = Path(project_root) / name
         if p.is_file():
             return str(p)
@@ -534,11 +534,28 @@ def read_style_card(path):
 def load_glossary_pairs(glossary_path):
     """读术语表为 [(原文, 译文)]，供「本批命中术语」注入用。
 
-    只认 AiNiee 三栏 xlsx（make_glossary.py 产物：原文|译文|备注，第 1 行表头）。
-    文件不是 .xlsx、openpyxl 缺失或读失败都返回 []——调用方退回「指向术语表文件」
-    的老行为，不因术语表不可读而中断切批。
+    支持扁平 glossary.json（{原词: 译名}）与 AiNiee 三栏 xlsx（原文|译文|备注）。
+    读失败返回 []——调用方退回「指向术语表文件」的老行为，不中断切批。
     """
-    if not glossary_path or not str(glossary_path).lower().endswith(".xlsx"):
+    if not glossary_path:
+        return []
+    low = str(glossary_path).lower()
+    if low.endswith(".json"):
+        try:
+            import json
+            raw = json.loads(Path(glossary_path).read_text(encoding="utf-8-sig")) or {}
+            if not isinstance(raw, dict):
+                return []
+            out = []
+            for src, dst in raw.items():
+                if not isinstance(src, str) or not src.strip():
+                    continue
+                dst_s = dst.strip() if isinstance(dst, str) else ""
+                out.append((src.strip(), dst_s))
+            return out
+        except Exception:
+            return []
+    if not low.endswith(".xlsx"):
         return []
     try:
         from openpyxl import load_workbook
@@ -700,7 +717,7 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
         for term in prev_terms:
             lines.append(f"- {term}")
         lines.append("以上是**切批时点的快照**，可能与项目术语正本有出入：冲突时以"
-                     "正本为准（术语表/翻译结果.md），不要照抄过时条目。")
+                     "正本为准（glossary.json / 术语表.xlsx / 翻译结果.md），不要照抄过时条目。")
         lines.append("")
     if glossary_hint:
         lines.append("## 术语一致性")
@@ -709,11 +726,14 @@ def render_prompt(batch_no, items, scenes, split, chars, prev_terms,
             # 语兜底——「未列出不代表不存在」，遇新专名再查正本。
             lines.append("本批正文命中的术语（按原词/译名从术语表匹配，命中的照此用）：")
             for src, dst in glossary_hits:
-                lines.append(f"- {src} → {dst}")
-            lines.append(f"未列出的不代表不存在；本批遇到新专名再查 `{glossary_hint}` 正本。")
+                label = dst if dst not in ("保留原文", "保留原样") else f"保留原文不译（{src}）"
+                lines.append(f"- {src} → {label}")
+            lines.append(f"未列出的不代表不存在；本批遇到未列专名以 `{glossary_hint}` 正本或上下文既有叫法为准。")
+        elif str(glossary_hint).lower().endswith(".json"):
+            lines.append(f"本批未命中术语表词条；专名沿用上下文既有叫法（正本 `{glossary_hint}`）。")
         else:
-            lines.append(f"润色前先读 {glossary_hint} 的「专有名词」章；")
-        lines.append("本批改了人名/专名时，把新术语记下来回写进去。\n")
+            lines.append(f"本批未列出命中项；润色前先读 {glossary_hint} 的「专有名词」章；")
+        lines.append("")
     lines.append("## 输出格式")
     lines.append("只给 `fixes.json` 的内容——一个 JSON 对象，键是 `file:line`，"
                  "值是**改动后**的整行译文。")
@@ -764,7 +784,7 @@ def main():
                     help="把 Tier A/B 分层结果写成 JSON：哪些行必须对照原文")
     ap.add_argument("-o", "--out", required=True, help="输出目录（建议 <项目根>/.cache/polish/）")
     ap.add_argument("--glossary",
-                    help="术语表路径，写进提示词（默认按 术语表.xlsx > 翻译结果.md 探测项目根）")
+                    help="术语表路径，写进提示词（默认按 glossary.json > 术语表.xlsx > 翻译结果.md 探测项目根）")
     ap.add_argument("--style",
                     help="风格卡路径（translation_workflow.md 3.0 节的文风规则）；"
                          "不给则从输出目录/条目池/tl 向上探测 <项目根>/.cache/style.md，"
@@ -923,10 +943,8 @@ def main():
         root = Path(args.out).parent.parent if args.out else Path(".")
         glossary_hint = find_glossary(root)
         if glossary_hint is None:
-            print("[提示] 项目根未找到 术语表.xlsx / 翻译结果.md；"
-                  "润色前应先定术语，否则 AI 只能凭上下文猜译名：\n"
-                  f"    python names/make_glossary.py {root} "
-                  "--lang schinese -o glossary.json")
+            print("[提示] 项目根未找到 glossary.json / 术语表.xlsx / 翻译结果.md；"
+                  "润色前应先定术语，否则 AI 只能凭上下文猜译名。")
         else:
             print(f"术语表: {glossary_hint}")
 
@@ -971,7 +989,7 @@ def main():
     if context_hint:
         print(f"全局上下文: {context_hint}")
     else:
-        print("[WARN] 未找到 context.md（translation_polish.md §9 第 2 步的全书"
+        print("[WARN] 未找到 context.md（translation_polish.md 策略一第 2 步的全书"
               "章节核心）：批次 prompt 将缺少全局语境，建议先产出再切批")
 
     for items, scenes, split in batches:

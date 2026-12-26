@@ -1,31 +1,31 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-autotranslate.py — Ren'Py TL 增量批量翻译工具（统一管线）
+autotranslate.py — Ren'Py TL 增量批量翻译工具（纯文本管线）
+
+模型只输出一句一行的纯译文；脚本负责变量/转义占位还原、行对齐（不齐自动二分
+拆小批）、格式校验与回填。{i}、{size=...} 等 {...} 格式标签原样发给模型，不拆占位；
+术语表不预替换进原文，只在本批原文命中时把译名对照附在 system 提示里。
 
 能力一览:
-    - 增量: 只翻译空条目，跳过已翻译；--skip-same 跳过原文=译文
-    - 批量: 按字符数分批（默认 ~1000 字符/批），不截断句子
-    - 断点续传: 缓存进度，中断后再次运行从未完成处继续
-    - 标签保护: 使用 ``{{P1}}`` 占位符保护标签、变量和转义
-    - 标签校验: 译文回填前检查格式标记数量、完整性和标签嵌套
-    - 校验重译: 校验不通过时把 issues 反馈给模型重译该条（--verify-retries，
-      默认 1 次，0 关闭）；重译后仍不合格才落 warn——校验器算准的结论直接
-      回传，不让模型自己猜哪里错了
-    - 变量保护: [c_mc_name!t] 等变量及标志隐藏在占位符中
-    - 术语表预替换: --glossary 加载 JSON，在发给 LLM 前统一英文人名
+    - 增量: 默认只翻译空条目；--skip-same 包含原文=译文；--retranslate 重翻已有非空旧译文
+    - 批量: 按字符数分批（默认 ~500 字符/批），不截断句子；默认请求带 reasoning_effort=none 关思考
+    - 断点续传: 缓存进度，中断后再次运行从未完成处继续；--retry {failed,warn,all} 重跑
+    - 标签处理: {...} 标签原样发给模型；[...] 变量和 \n、\" 转义用 {{P1}} 占位保护并容错还原
+    - 标签校验: 译文回填前检查格式标记数量、完整性和标签嵌套，不过落 warn（不做反馈重译）；
+      \" 译成中文弯引号“...”不算丢转义；模型多吐的陌生 {{Pn}} 占位自动剔除
+    - 术语按批提示: --glossary 加载扁平 JSON（{原词: 译名 或 "保留原文"}），本批原文命中哪些词才在提示里附哪些对照
     - 安全: 原子写入 + 强制 .bak 备份 + 原文/行号/角色三重匹配
     - 限速: 429 自动退避重试
-    - 可配置: --api-url / --api-key / --model / --max-chars 命令行覆盖
-    - JSON 回填: --input 从 JSON 文件加载翻译结果直接回填
+    - 回填: apply [--overwrite] 写回缓存译文；apply --input / --overwrite 从 JSON 文件回填
 
 用法:
     python autotranslate.py scan      <tl_dir> [--dry-run] [--skip-same]
     python autotranslate.py translate <tl_dir> [--api-url URL] [--api-key KEY]
                                      [--model NAME] [--max-chars N] [--skip-same]
-                                     [--verify-retries N] [--retry-failed]
-    python autotranslate.py apply     <tl_dir> [--dry-run]
-    python autotranslate.py apply     <tl_dir> --input translations.json
+                                     [--retranslate] [--retry {failed,warn,all}]
+    python autotranslate.py apply     <tl_dir> [--dry-run] [--overwrite]
+    python autotranslate.py apply     <tl_dir> --input translations.json --overwrite
     python autotranslate.py status    <tl_dir>
 
 复用模块:
@@ -34,17 +34,16 @@ autotranslate.py — Ren'Py TL 增量批量翻译工具（统一管线）
 """
 
 import argparse
+import http.client
 import json
 import os
 import re
 import sys
 import time
+import urllib.error
+import urllib.request
 from collections import Counter
-
-try:
-    import requests
-except ImportError:  # scan/apply/status 不依赖 requests
-    requests = None
+from functools import lru_cache
 
 # UTF-8 输出（Windows 终端兼容）
 if hasattr(sys.stdout, "reconfigure"):
@@ -63,15 +62,24 @@ for p in (_HERE, _TOOLS, _BACKUP_DIR, _CHECKS_DIR):
 
 from check_untranslated import scan_file, collect_rpy_files, has_real_text  # noqa: E402
 from backup import atomic_write_text  # noqa: E402
-from lang_names import is_chinese_target, resolve_language  # noqa: E402
+from lang_names import TLDirError, resolve_language, resolve_tl_context  # noqa: E402
 from rpy_syntax import (  # noqa: E402
+    OPTIONAL_EMPHASIS_TAG_NAMES,
     encode_rpy_string_content,
+    is_optional_text_tag,
     iter_bracket_spans,
     parse_new_line,
     parse_old_line,
     parse_original_comment,
     parse_translation_line,
     replace_literal_content as replace_rpy_literal_content,
+)
+from plain_text import (  # noqa: E402
+    append_term_hints,
+    build_plain_system_prompt,
+    match_batch_terms,
+    normalize_placeholders,
+    parse_plain_response,
 )
 
 
@@ -89,15 +97,12 @@ DEFAULT_CONFIG = {
     "target_language": os.environ.get(
         "RENPY_TRANSLATE_TARGET_LANGUAGE", "Simplified Chinese"
     ),
-    "batch_chars": 1000,  # 每批约 N 字符
-    "batch_interval_sec": 1.5,  # 批与批之间的间隔
+    "batch_chars": 500,  # 每批约 N 字符（纯文本模式下控制单行批规模，降低错行率）
+    "batch_interval_sec": 0.5,  # 串行时批与批之间的间隔（并发模式不 sleep）
     "request_timeout": 120,
     "max_retries": 2,
-    # 校验失败后把 issues 反馈给模型重译该条的最大次数。0 = 关闭（旧行为：
-    # 一次不合格直接落 warn）。只对「有译文但格式坏」的条目生效，网络失败
-    # 与解析失败不进这个预算。
-    "verify_retries": 1,
-    "temperature": 0.6,
+    "temperature": 0.2,
+    "reasoning_effort": os.environ.get("RENPY_TRANSLATE_REASONING_EFFORT", "none"),
 }
 
 
@@ -113,8 +118,8 @@ def load_config(args=None):
             cfg["model"] = args.model
         if getattr(args, "max_chars", None):
             cfg["batch_chars"] = args.max_chars
-        if getattr(args, "verify_retries", None) is not None:
-            cfg["verify_retries"] = args.verify_retries
+        if getattr(args, "temperature", None) is not None:
+            cfg["temperature"] = args.temperature
         if getattr(args, "glossary", None):
             cfg["glossary_path"] = args.glossary
         if getattr(args, "source_language", None):
@@ -155,20 +160,44 @@ def load_glossary(glossary_path):
 
 
 def apply_glossary(text, glossary):
-    """在英文原文中把人名替换为标准中文译名。
+    """工具函数：在文本中把人名替换为标准中文译名（机翻主流程不调用，仅保留备用）。
 
     使用 \b 单词边界 + 精确匹配，不误伤子串。
     例如 "Tomori" 不会匹配 "Tomorin"，"Li" 不会匹配 "Like"。
-
-    在 protect_rpy_tags 之后调用，标签已被替换为 {{Pn}} 占位词，
-    不会误伤标签内容。
     """
     if not glossary:
         return text
     for en_name, zh_name in glossary.items():
-        pattern = r"\b" + re.escape(en_name) + r"\b"
-        text = re.sub(pattern, zh_name, text)
+        pattern = _term_word_re(en_name)
+        text = pattern.sub(lambda _m, z=zh_name: z, text)
     return text
+
+
+@lru_cache(maxsize=8192)
+def _term_word_re(en_name):
+    """与 apply_glossary 同口径的词边界正则（带缓存，参考 AiNiee 正则缓存做法）。"""
+    return re.compile(r"\b" + re.escape(en_name) + r"\b")
+
+
+def term_review_notes(orig, trans, glossary):
+    """术语复核提示：原文命中术语、译文未见定译名时返回提示列表（空表返回 []）。
+
+    借鉴 AiNiee 术语检查器（terminology_checker）：只报告「原文有 src、译文未见 dst」，
+    不据此自动判 warn 重译——中文里把人名省略成「他/她/你」是合理表达，硬重译会误伤。
+    与 apply_glossary 共用词边界正则与大小写口径；匹配正则做 lru_cache 缓存。
+    """
+    notes = []
+    if not glossary or not orig or not trans:
+        return notes
+    for src, dst in glossary.items():
+        if not src or not dst or not _term_word_re(src).search(orig):
+            continue
+        if dst in ("保留原文", "保留原样", "keep", "keep original"):
+            if src not in trans:
+                notes.append(f'"{src}"（应保留原文）')
+        elif dst not in trans:
+            notes.append(f'"{src}"→"{dst}"')
+    return notes
 
 
 # ============================================================================
@@ -276,6 +305,40 @@ def collect_pending(tl_dir, skip_same=False):
     return pending
 
 
+def collect_retranslate(tl_dir):
+    """收集全部含真实文本的台词与 strings old/new 条目（含已有非空旧译文）。
+
+    供 `translate --retranslate` 重翻质量差的旧译文（如整包已有机翻草稿）；
+    条目结构与锚点与 `find_target_line(allow_nonempty=True)` 完全对齐。
+    """
+    entries = []
+    for rpy in collect_rpy_files(tl_dir):
+        lines, _ = read_text_lines(rpy)
+        rel = os.path.relpath(rpy, tl_dir).replace(os.sep, "/")
+        for i, line in enumerate(lines):
+            lineno = i + 1
+            old = parse_old_line(line)
+            if old is not None:
+                if has_real_text(old.value):
+                    entries.append({
+                        "file": rel, "line": lineno, "type": "on", "orig": old.value,
+                    })
+                continue
+            src = parse_original_comment(line)
+            if src is not None and has_real_text(src[0].value):
+                speaker = src[1] or ""
+                e = {
+                    "file": rel,
+                    "line": lineno,
+                    "type": "cd" if speaker else "tb",
+                    "orig": src[0].value,
+                }
+                if speaker:
+                    e["char"] = speaker
+                entries.append(e)
+    return entries
+
+
 # ============================================================================
 # 分批
 # ============================================================================
@@ -302,18 +365,13 @@ def make_batches(entries, max_chars):
 
 
 # ============================================================================
-# Ren'Py 标签保护 —— 占位词方案，防止 API 丢掉 {tag} 和 [var]
+# Ren'Py 格式处理 —— {...} 标签原样给模型，只把变量和转义换成 {{Pn}} 占位
 # ============================================================================
-# 原理: 把 {i}, {/i}, [c_mc_name] 等替换为 {{P1}} {{P2}} 占位符。
-# {{Pn}} 是 Jinja2/Mustache 通用模板语法，LLM 训练数据中见过大量样本，
-# 天然当变量保留而非当标点删除。
-# 纯 ASCII，所有 tokenizer 100% 覆盖。
-# 同一标签字符串始终映射到同一编号，便于校验。
-# 变量的 !t 标志被隐藏，LLM 无法擅自添加或删除。
+# 为什么不保护 {i}...{/i}：实测拆成 {{P1}}...{{P2}} 后，模型会先把强调词翻进中文
+# 主句、再把两个占位符丢到句尾乱填内容，而数量校验看不出来；原样发 {...} 标签模型更认识。
+# 变量 [c_mc_name!t] 隐藏 !t 标志防模型改写；\n 转义若原样给可能被展开成真换行搞乱行对齐。
 
-
-# 一次扫描同时保护：已有占位符、反斜杠转义、Ren'Py 的 [[ / {{ 转义、
-# 文本标签和变量。负向前瞻可避免把 {{color}} 的内部误识别为标签。
+# 校验器 _format_spans 用的完整 token 扫描（{...} 标签 + [...] 变量 + 转义），保持不变。
 _PROTECT_RE = re.compile(
     r"\{\{P\d+\}\}"
     r"|\\(?:[^\r\n]|$)"
@@ -325,7 +383,7 @@ _PROTECT_RE = re.compile(
 
 
 def _format_spans(text):
-    """返回所有需保护格式片段的非重叠半开区间。"""
+    """返回所有格式标记片段的非重叠半开区间（供 validate_translation 使用）。"""
     spans = {(match.start(), match.end()) for match in _PROTECT_RE.finditer(text or "")}
     spans.update(iter_bracket_spans(text or ""))
 
@@ -338,15 +396,48 @@ def _format_spans(text):
     return merged
 
 
+_CURLY_TAG_RE = re.compile(r"(?<!\{)\{(?!\{)[^}\n]+\}(?!\})")
+_DBL_BRACE_LITERAL_RE = re.compile(r"\{\{[^{}\n]*\}\}")
+_VAR_OR_ESC_RE = re.compile(r"\\(?:[^\r\n]|$)|\[\[")
+
+
+def _placeholder_spans(text):
+    """送模型前需要换成 {{Pn}} 的区间：仅 [...] 变量、反斜杠转义、[[ / {{...}} 字面转义。"""
+    text = text or ""
+    spans = set(iter_bracket_spans(text))
+    dbl_lits = [m.span() for m in _DBL_BRACE_LITERAL_RE.finditer(text)]
+    spans.update(dbl_lits)
+
+    # 把 {...} 标签与 {{...}} 字面块抹成空格（保持下标不变），避免标签参数里的
+    # 反斜杠或 [url]（如 {font=C:\a.ttf}、{a=[url]}）被单独拆出破坏标签。
+    chars = list(text)
+    for m in _CURLY_TAG_RE.finditer(text):
+        for i in range(m.start(), m.end()):
+            chars[i] = " "
+    for start, end in dbl_lits:
+        for i in range(start, end):
+            chars[i] = " "
+    masked = "".join(chars)
+    for m in _VAR_OR_ESC_RE.finditer(masked):
+        spans.add((m.start(), m.end()))
+
+    merged = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
 def protect_rpy_tags(text):
-    """将 Ren'Py 标签和变量替换为 {{Pn}} 占位词。
+    """把变量和转义替换为 {{Pn}} 占位词；{...} 格式标签原样保留在正文中。
 
     返回 (protected_text, placeholder_map)。
-    placeholder_map: {"P1": "{i}", "P2": "{/i}", "P3": "[c_mc_name]"}。
-    同一标签字符串始终映射到同一编号。
+    同一变量/转义字符串在同一条内始终映射到同一编号。
     """
-    placeholder_map = {}  # "P1" -> "{i}"
-    reverse_map = {}  # "{i}" -> "P1"
+    placeholder_map = {}
+    reverse_map = {}
     counter = [0]
 
     def register(original):
@@ -360,7 +451,7 @@ def protect_rpy_tags(text):
 
     chunks = []
     cursor = 0
-    for start, end in _format_spans(text):
+    for start, end in _placeholder_spans(text):
         chunks.append(text[cursor:start])
         chunks.append(register(text[start:end]))
         cursor = end
@@ -379,88 +470,24 @@ def restore_rpy_tags(text, placeholder_map):
 # API 调用
 # ============================================================================
 
-SYSTEM_PROMPT_TEMPLATE = """你是专业的 Galgame/视觉小说字幕翻译。将{source}翻译为{target}。
 
-这是游戏对白和旁白，请按以下要求翻译：
+class ApiHttpError(Exception):
+    """OpenAI 兼容接口返回非 2xx HTTP 状态码。"""
 
-【风格要求】
-1. 口语化、像真人说话——拒绝翻译腔，不要直译英文语法结构（从句嵌套、被动语态、定语堆叠）
-2. 但语域跟随角色与场合，不搞一刀切：教授、贵族、官僚、古人，以及书信、正式文书、
-   系统提示这类语境本就该用书面语，不要为了「口语化」把它们拉平成学生腔；日常闲聊、
-   同龄人之间才按口语走。旁白取中性，不必口语到像台词
-3. 用中文短句、停顿、语气词（啊、呢、嘛、吧、哦），让台词自然
-4. 保留原文情绪和标点节奏：感叹号(!)、问号(?)、省略号(...)、破折号(——) 都原样对应
-5. 旁白用第一人称口吻（中文习惯），保留角色的吐槽、自嘲、幽默感
-6. 长度服从语义：不硬凑也不硬压。中文相对英文通常更短，但对白别比原文明显长（文本框高度有限）；
-   按钮/选项/标题这类 UI 短串优先用最简说法——汉字较宽，长译法会撑破固定尺寸控件
-
-【内容忠实性】
-- 忠实处理原作中的全部内容，不回避、不淡化、不省略、不美化
-- 粗俗、幽默、成人或其他敏感内容都应按原文语气直译
-- 不自行删改情节、动作、程度词或角色态度
-
-【Ren'Py 格式保护（绝对不能改）】
-- 文本中出现的 {{{{P1}}}} {{{{P2}}}} {{{{P3}}}} 等是格式占位符，代表原文中的样式标签和变量
-- 占位符必须原样保留在译文中，位置对应到翻译后的中文内容上
-- 不能删除、合并、拆分、新增任何占位符
-- 占位符数量必须与原文完全一致
-
-【标签位置规则（最重要）】
-- {{{{P1}}}} 和 {{{{P2}}}} 是成对的开闭标签，包裹的是强调内容
-- 示例：原文 "It was {{{{P1}}}}really{{{{P2}}}} good." -> 译文 "{{{{P1}}}}真的{{{{P2}}}}很好。"
-- 示例：原文 "She is {{{{P1}}}}my{{{{P2}}}} friend." -> 译文 "她是{{{{P1}}}}我的{{{{P2}}}}朋友。"
-- 如果原文用占位符强调某个词，译文也要用占位符强调对应的中文词
-- 单个占位符（如 {{{{P3}}}}）原样保留在译文对应的语义停顿位置
-
-【输出格式】
-- 严格输出 JSON 数组，id 与输入一一对应
-- 不要加任何解释、Markdown、代码块标记
-- 输入 [{{"id":0,"text":"Hi, {{{{P1}}}}name{{{{P2}}}}..."}}]
-- 输出 [{{"id":0,"text":"嗨，{{{{P1}}}}名字{{{{P2}}}}……"}}]"""
+    def __init__(self, status_code, body=""):
+        self.status_code = status_code
+        self.body = body or ""
+        super().__init__(f"HTTP {status_code}" + (f": {self.body}" if self.body else ""))
 
 
-def build_system_prompt(source, target):
-    """按目标语言组装翻译系统提示词。
-
-    保留中文指令；非中文目标只替换中文专属规则和例句。
-    """
-    prompt = SYSTEM_PROMPT_TEMPLATE.format(source=source, target=target)
-    if is_chinese_target(target):
-        return prompt
-    prompt = prompt.replace(
-        "用中文短句、停顿、语气词（啊、呢、嘛、吧、哦），让台词自然",
-        f"按 {target} 的表达习惯安排句长、停顿与语气，让台词自然",
-    )
-    prompt = prompt.replace(
-        "旁白用第一人称口吻（中文习惯），保留角色的吐槽、自嘲、幽默感",
-        "旁白保持第一人称口吻，保留角色的吐槽、自嘲、幽默感",
-    )
-    prompt = prompt.replace(
-        "中文相对英文通常更短，但对白别比原文明显长",
-        "译文可长可短，但对白别比原文明显长",
-    )
-    prompt = prompt.replace("汉字较宽，长译法会撑破固定尺寸控件",
-                           "长译法会撑破固定尺寸控件")
-    prompt = prompt.replace("不要直译英文语法结构", f"不要直译{source}语法结构")
-    prompt = prompt.replace("位置对应到翻译后的中文内容上", "位置对应到译文内容上")
-    prompt = prompt.replace("强调对应的中文词", "强调对应的译词")
-    prompt = prompt.replace(
-        '- 示例：原文 "It was {{P1}}really{{P2}} good." -> 译文 "{{P1}}真的{{P2}}很好。"\n'
-        '- 示例：原文 "She is {{P1}}my{{P2}} friend." -> 译文 "她是{{P1}}我的{{P2}}朋友。"',
-        '- 把开闭标签移到译文对应语义的起止位置，不按源文词序硬套',
-    )
-    prompt = prompt.replace(
-        '- 输入 [{"id":0,"text":"Hi, {{P1}}name{{P2}}..."}]\n'
-        '- 输出 [{"id":0,"text":"嗨，{{P1}}名字{{P2}}……"}]',
-        '- 输入和输出均为同结构的 JSON 数组，text 写目标语言译文并保留占位符',
-    )
-    return prompt
+class ApiNetworkError(Exception):
+    """网络连接、超时或响应传输中断。"""
 
 
 def call_api(cfg, system_prompt, user_content):
-    """调用 OpenAI 格式的 chat/completions，返回 assistant 文本。
+    """调用 OpenAI 格式的 chat/completions（标准库 urllib，零第三方依赖），返回 assistant 文本。
 
-    失败抛异常。重试逻辑在外层 do_translate 处理。
+    失败抛 ApiHttpError / ApiNetworkError / ValueError / KeyError，重试由外层处理。
     """
     payload = {
         "model": cfg["model"],
@@ -470,103 +497,52 @@ def call_api(cfg, system_prompt, user_content):
         ],
         "temperature": cfg["temperature"],
     }
+    # 默认关闭思考链：纯文本短翻译不需要 reasoning，开着只会拖慢甚至吃光 token 留白正文。
+    # 若服务端（部分云端 API）不识别该参数，下方收到 400 自动去掉重试一次。
+    if cfg.get("reasoning_effort", "none"):
+        payload["reasoning_effort"] = cfg.get("reasoning_effort", "none")
     headers = {"Content-Type": "application/json"}
     if cfg.get("api_key"):
         headers["Authorization"] = f"Bearer {cfg['api_key']}"
-    resp = requests.post(
-        cfg["api_url"],
-        json=payload,
-        headers=headers,
-        timeout=cfg["request_timeout"],
-    )
-    resp.raise_for_status()
-    obj = resp.json()
-    # OpenAI 格式: choices[0].message.content
+
+    def _post(body):
+        req = urllib.request.Request(
+            cfg["api_url"],
+            data=json.dumps(body).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        return urllib.request.urlopen(req, timeout=cfg.get("request_timeout", 120))
+
+    try:
+        try:
+            with _post(payload) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            body = ""
+            try:
+                body = exc.read().decode("utf-8", errors="replace")[:400]
+            except Exception:
+                pass
+            if (exc.code == 400 and "reasoning_effort" in payload
+                    and "reasoning" in body.lower()):
+                payload.pop("reasoning_effort", None)
+                with _post(payload) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+            else:
+                raise ApiHttpError(exc.code, body[:200]) from exc
+    except urllib.error.HTTPError as exc:
+        raise ApiHttpError(exc.code, "") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise ApiNetworkError(f"{type(exc).__name__}: {str(exc)[:160]}") from exc
+
+    obj = json.loads(raw)
     return obj["choices"][0]["message"]["content"]
 
 
-def parse_response(text, batch):
-    """从 API 响应中解析出翻译列表，按 id 对应回 batch。
-
-    返回: [(entry, translation), ...]，长度等于 batch。
-    解析失败的条目 translation 为 None。
-    """
-    # 1. 直接 json.loads
-    arr = None
-    try:
-        arr = json.loads(text)
-    except ValueError:
-        pass
-
-    # 2. 提取 [...] 片段再解析
-    if not isinstance(arr, list):
-        m = re.search(r"\[.*\]", text, re.DOTALL)
-        if m:
-            try:
-                arr = json.loads(m.group(0))
-            except ValueError:
-                arr = None
-
-    # 3. 提取 ```json ... ``` 内的数组
-    if not isinstance(arr, list):
-        m = re.search(r"```(?:json)?\s*(\[.*?\])\s*```", text, re.DOTALL)
-        if m:
-            try:
-                arr = json.loads(m.group(1))
-            except ValueError:
-                arr = None
-
-    # 按 id 映射回 batch
-    by_id = {}
-    if isinstance(arr, list):
-        for item in arr:
-            if not isinstance(item, dict) or "id" not in item or "text" not in item:
-                continue
-            identifier = item["id"]
-            if isinstance(identifier, str) and re.fullmatch(r"\d+", identifier):
-                identifier = int(identifier)
-            if isinstance(identifier, bool) or not isinstance(identifier, int):
-                continue
-            if isinstance(item["text"], str):
-                by_id[identifier] = item["text"]
-
-    results = []
-    for i, entry in enumerate(batch):
-        trans = by_id.get(i)
-        results.append((entry, trans))
-    return results
-
-
 # ============================================================================
-# 校验失败重译 —— 把校验器算准的 issues 当反馈发回去，不让模型自己猜
+# API 重试（HTTP 退避）
 # ============================================================================
-
-
-def build_repair_feedback(protected_orig, previous_raw, issues):
-    """构造单条重译请求体（占位词空间）。
-
-    issues 必须是占位词空间的校验结果（见 repair_entry），这样报出的
-    ``{{P3}}`` 正是模型输出里看到的字符串，反馈才可执行。
-    """
-    payload = json.dumps([{"id": 0, "text": protected_orig}], ensure_ascii=False)
-    lines = [
-        payload,
-        "",
-        "【上一版不合格，请重译这一条】",
-        "上一版输出：" + (previous_raw or ""),
-        "校验发现的问题：",
-    ]
-    lines.extend("- " + str(item) for item in (issues or []))
-    lines.extend(
-        [
-            "",
-            "要求：所有 {{Pn}} 占位符必须原样、等量、按相对位置保留；"
-            "不新增、不删除、不合并、不改写占位符，也不要自行添加 Ren'Py 标签。"
-            "只修正上述格式问题，语义保持上一版。",
-            "只输出 JSON 数组，不要解释。",
-        ]
-    )
-    return "\n".join(lines)
 
 
 def call_api_with_retry(cfg, system_prompt, user_content, max_retries=None):
@@ -580,12 +556,9 @@ def call_api_with_retry(cfg, system_prompt, user_content, max_retries=None):
     for attempt in range(retries + 1):
         try:
             return call_api(cfg, system_prompt, user_content)
-        except requests.exceptions.HTTPError as exc:
+        except ApiHttpError as exc:
             last_error = exc
-            try:
-                status = exc.response.status_code
-            except Exception:
-                status = None
+            status = exc.status_code
             if status == 429:
                 time.sleep(5 * (attempt + 1))
                 continue
@@ -601,54 +574,12 @@ def call_api_with_retry(cfg, system_prompt, user_content, max_retries=None):
             ):
                 raise
             time.sleep(2**attempt)
-        except (requests.exceptions.RequestException, ValueError, KeyError) as exc:
+        except (ApiNetworkError, ValueError, KeyError) as exc:
             last_error = exc
             time.sleep(2**attempt)
     if last_error is not None:
         raise last_error
     raise RuntimeError("call_api_with_retry: 重试预算耗尽且无异常记录")
-
-
-def repair_entry(cfg, system_prompt, entry, protected_orig, pmap, raw, issues):
-    """把校验问题反馈给模型，重译单条。返回 (raw, restored, issues, attempts)。
-
-    - 只处理「有译文但格式不合格」：``raw`` 为空时不重译（那属于解析失败，
-      由批级重试与 ``--retry-failed`` 负责）。
-    - 每次尝试都重新校验；一旦合格立即返回，不再消耗预算。
-    - 网络侧彻底失败时保留上一版（最差也是 warn，不会比不重译更糟）。
-    """
-    attempts = 0
-    if not raw:
-        # 解析失败/空译文不是格式问题，重发同一条也只会重放同一个坏结果；
-        # 交给批级重试与 --retry-failed，别在这里烧预算。
-        return raw, raw, issues, attempts
-    budget = max(0, int(cfg.get("verify_retries", 0)))
-    restored = restore_rpy_tags(raw, pmap)
-    for _ in range(budget):
-        feedback_issues = validate_translation(protected_orig, raw) or issues
-        attempts += 1
-        try:
-            resp_text = call_api_with_retry(
-                cfg,
-                system_prompt,
-                build_repair_feedback(
-                    protected_orig,
-                    raw,
-                    feedback_issues,
-                ),
-            )
-        except Exception:
-            break
-        parsed = parse_response(resp_text, [entry])
-        candidate = parsed[0][1] if parsed else None
-        if not candidate:
-            continue
-        raw = candidate
-        restored = restore_rpy_tags(raw, pmap)
-        issues = validate_translation(entry["orig"], restored)
-        if not issues:
-            break
-    return raw, restored, issues, attempts
 
 
 def _format_tokens(text):
@@ -723,7 +654,11 @@ def _unbalanced_paired_tags(text):
 
 
 def validate_translation(orig, trans):
-    """校验译文是否完整保留变量、标签、转义及标签结构。"""
+    """校验译文变量、核心标签、转义及标签闭合嵌套结构。
+
+    次要标签（节奏 {w}/{nw}/{p}/{clear}、斜体 {i}）允许舍弃或增减；
+    {s} 删除线（删改语义）、{color}/{font}/{size}/{a} 等仍严格守恒。
+    """
     issues = []
     if trans is None:
         return ["译文为空（解析失败）"]
@@ -754,7 +689,9 @@ def validate_translation(orig, trans):
                 orig_vars.append((flag_match.group(1), flag_match.group(2).lstrip("!")))
             else:
                 orig_vars.append((content, ""))
-        else:
+        elif token != r'\"' and not is_optional_text_tag(token):
+            # `\"` 只是引号转义，译成中文弯引号“...”合法，不计入差集误报；
+            # 节奏标签（{w}/{nw}/{p}）与斜体标签（{i}）允许舍弃，也不计差集。
             orig_other[token] += 1
     for token in trans_tokens:
         match = _VARIABLE_TOKEN_RE.fullmatch(token)
@@ -767,7 +704,7 @@ def validate_translation(orig, trans):
                 )
             else:
                 trans_vars.append((content, ""))
-        else:
+        elif token != r'\"' and not is_optional_text_tag(token):
             trans_other[token] += 1
 
     missing = orig_other - trans_other
@@ -796,11 +733,17 @@ def validate_translation(orig, trans):
         if any(old_flags) and old_flags != new_flags:
             issues.append(f"变量标志被删除或改写: [{name}]")
 
+    # 只把译文「比原文多出来」的结构错误算翻译问题：游戏原文本身可能就带未闭合
+    # 标签（如 {size=160}{cps=10}...{/cps} 缺 {/size}），模型如实保留不应判 warn。
+    orig_unbalanced = set(_unbalanced_paired_tags(orig))
     for detail in _unbalanced_paired_tags(trans):
-        issues.append("标签结构错误: " + detail)
+        if detail not in orig_unbalanced:
+            issues.append("标签结构错误: " + detail)
 
-    # 保留更具体的开闭数量提示，便于人工定位。
+    # 保留更具体的开闭数量提示，便于人工定位（斜体 {i} 豁免，上方闭合/嵌套检查仍兜底）。
     for tag_open, tag_close in PAIRED_TAGS.items():
+        if tag_open in OPTIONAL_EMPHASIS_TAG_NAMES:
+            continue
         orig_open = len(re.findall(r"\{%s(?:=[^}]*)?\}" % re.escape(tag_open), orig))
         orig_close = len(re.findall(r"\{%s\}" % re.escape(tag_close), orig))
         trans_open = len(re.findall(r"\{%s(?:=[^}]*)?\}" % re.escape(tag_open), trans))
@@ -916,11 +859,30 @@ def safe_project_path(base_dir, relative_path):
 # ----------------------------------------------------------------------------
 
 
+def _resolve_cli_tl_dir(raw_path):
+    """把 CLI 传入的项目根 / game 目录 / tl 目录统一解析成翻译目录路径。
+
+    散装非标准目录（直接含 .rpy 且非游戏根）原样兼容；解析失败打印原因并返回 None。
+    """
+    try:
+        _root, _game, tl_path, _lang = resolve_tl_context(raw_path, None)
+        return str(tl_path)
+    except TLDirError as exc:
+        if (
+            os.path.isdir(raw_path)
+            and not os.path.isdir(os.path.join(raw_path, "game"))
+            and any(fn.endswith(".rpy") for fn in os.listdir(raw_path))
+        ):
+            return os.path.abspath(raw_path)
+        print(f"[ERROR] 找不到翻译目录: {exc}")
+        return None
+
+
 def cmd_scan(args):
-    tl_dir = args.tl_dir
-    if not os.path.isdir(tl_dir):
-        print(f"Error: 目录不存在: {tl_dir}")
+    tl_dir = _resolve_cli_tl_dir(args.tl_dir)
+    if not tl_dir:
         sys.exit(1)
+    args.tl_dir = tl_dir
 
     print(f"扫描 {tl_dir} ...\n")
     pending = collect_pending(tl_dir, skip_same=getattr(args, "skip_same", False))
@@ -958,134 +920,105 @@ def cmd_scan(args):
 
 
 def _translate_batch(cfg, system_prompt, batch, glossary, batch_no, total_batches):
-    """翻译一批：占位词保护 → 请求（重试） → 解析 → 校验 → 校验失败重译。
+    """纯文本单批翻译（串行 / --workers 并发共用）：只在内存算结果，不碰缓存与写盘。
 
-    只在内存里算结果：不碰 cache、不写盘、不 sleep —— 串行与 --workers 并发
-    共用本函数。缓存合并、写盘与进度打印由 cmd_translate 在主线程做。
-    返回 dict：entries / success / repaired / warned / failed / summary / last_err。
+    - 术语表不预替换进原文：只在本批命中时在 system 末尾附译名对照。
+    - 行数与输入不一致：二分拆小批重试，避免一句错行带歪整批。
+    - 网络/HTTP 异常：不二分放大请求，本子批直接标 failed。
+    - 不做 issues 反馈重译（避免小模型复述提示污染译文），格式不过落 warn。
     """
-    batch_protected = []
-    batch_maps = []
-    for i, e in enumerate(batch):
+    protected_items = []
+    for e in batch:
         protected, pmap = protect_rpy_tags(e["orig"])
-        protected = apply_glossary(protected, glossary)
-        batch_protected.append({"id": i, "text": protected})
-        batch_maps.append(pmap)
-    user_json = json.dumps(batch_protected, ensure_ascii=False)
+        protected_items.append((e, protected, pmap))
 
-    results = None
-    last_err = ""
-    for attempt in range(cfg["max_retries"] + 1):
+    batch_terms = match_batch_terms([p for _, p, _ in protected_items], glossary)
+    batch_sys = append_term_hints(system_prompt, batch_terms)
+    net_err = ""
+
+    def _run(sub_items):
+        nonlocal net_err
+        user_text = "\n".join(p for _, p, _ in sub_items)
         try:
-            resp_text = call_api(cfg, system_prompt, user_json)
-            results = parse_response(resp_text, batch)
-            break
-        except requests.exceptions.HTTPError as e:
-            status = e.response.status_code
-            body = ""
-            try:
-                body = e.response.text[:200]
-            except Exception:
-                pass
-            last_err = f"HTTP {status}" + (f": {body}" if body else "")
-            if status == 429:
-                wait = 5 * (attempt + 1)
-                print(f"  [批 {batch_no}/{total_batches}] 429 限流，等 {wait}s")
-                time.sleep(wait)
-                continue
-            if 400 <= status < 500 and status not in (408, 409, 425):
-                print(f"  [批 {batch_no}/{total_batches}] {last_err}（不可重试）")
-                break
-            wait = 2**attempt
-            print(f"  [批 {batch_no}/{total_batches}] {last_err}，{wait}s 后重试")
-            time.sleep(wait)
-        except (requests.exceptions.RequestException, ValueError, KeyError) as e:
-            last_err = str(e)[:120]
-            wait = 2**attempt
-            print(f"  [批 {batch_no}/{total_batches}] {last_err}，{wait}s 后重试")
-            time.sleep(wait)
+            resp = call_api_with_retry(cfg, batch_sys, user_text)
+        except Exception as exc:
+            net_err = f"{type(exc).__name__}: {str(exc)[:120]}"
+            return [(e, pmap, None, "failed") for e, _, pmap in sub_items]
+        lines = parse_plain_response(resp, len(sub_items))
+        if lines is not None:
+            return [(e, pmap, raw, None) for (e, _, pmap), raw in zip(sub_items, lines)]
+        if len(sub_items) == 1:
+            return [(sub_items[0][0], sub_items[0][2], None, "failed")]
+        mid = len(sub_items) // 2
+        return _run(sub_items[:mid]) + _run(sub_items[mid:])
 
-    if results is None:
-        entries = [
-            {
-                "file": e["file"],
-                "line": e["line"],
-                "type": e["type"],
-                "orig": e["orig"],
-                "trans": None,
-                "status": "failed",
-                "error": last_err,
-            }
-            for e in batch
-        ]
-        return {
-            "entries": entries,
-            "success": 0,
-            "repaired": 0,
-            "warned": 0,
-            "failed": len(batch),
-            "summary": [],
-            "last_err": last_err,
-        }
-
+    pairs = _run(protected_items)
     entries = []
-    batch_summary = []
-    success = repaired = warned = 0
-    for idx, (entry, trans) in enumerate(results):
-        pmap = batch_maps[idx]
-        raw = trans
-        restored = restore_rpy_tags(raw, pmap) if raw else raw
-        issues = validate_translation(entry["orig"], restored)
-        attempted = 0
-        if issues and restored and cfg["verify_retries"] > 0:
-            raw, restored, issues, attempted = repair_entry(
-                cfg,
-                system_prompt,
-                entry,
-                batch_protected[idx]["text"],
-                pmap,
-                raw,
-                issues,
-            )
-            if not issues:
-                repaired += 1
-        status = "done" if not issues else "warn"
-        if issues:
-            warned += 1
-            suffix = f"（重译 {attempted} 次仍不合格）" if attempted else ""
-            batch_summary.append(
-                f"    [WARN{suffix}] {entry['file']}:{entry['line']} {issues}"
-            )
-        else:
-            success += 1
-        cache_entry = {
+    summary = []
+    success = warned = failed = 0
+    term_miss_total = 0
+    term_miss_samples = []
+
+    for entry, pmap, raw, forced_status in pairs:
+        ce_base = {
             "file": entry["file"],
             "line": entry["line"],
             "type": entry["type"],
             "orig": entry["orig"],
-            "trans": restored,
-            "status": status,
         }
         if entry.get("char"):
-            cache_entry["char"] = entry["char"]
-        entries.append(cache_entry)
+            ce_base["char"] = entry["char"]
+        if forced_status == "failed" or raw is None or not str(raw).strip():
+            failed += 1
+            entries.append({
+                **ce_base,
+                "trans": None,
+                "status": "failed",
+                "error": net_err or "纯文本行数对不上或空译文（二分重试后仍未对齐）",
+            })
+            continue
 
+        norm = normalize_placeholders(str(raw).strip(), pmap)
+        restored = restore_rpy_tags(norm, pmap)
+        # 含中文的正文把半角三连点统一为中文省略号（脚本侧排版兜底，不占提示词）
+        if re.search(r"[\u4e00-\u9fff]", restored):
+            restored = restored.replace("...", "……")
+        issues = validate_translation(entry["orig"], restored)
+        status = "done" if not issues else "warn"
+        if issues:
+            warned += 1
+            summary.append(f"    [WARN] {entry['file']}:{entry['line']} {issues}")
+        else:
+            success += 1
+            t_notes = term_review_notes(entry["orig"], restored, glossary)
+            if t_notes:
+                term_miss_total += 1
+                if len(term_miss_samples) < 3:
+                    term_miss_samples.append(
+                        f"{entry['file']}:{entry['line']} 原文有 {', '.join(t_notes)}"
+                    )
+        entries.append({**ce_base, "trans": restored, "status": status})
+
+    if term_miss_total:
+        summary.append(
+            f"    [术语复核] 本批 {term_miss_total} 条译文未见指定译名（代词省略可忽略）："
+            + "；".join(term_miss_samples)
+        )
     return {
         "entries": entries,
         "success": success,
-        "repaired": repaired,
         "warned": warned,
-        "failed": 0,
-        "summary": batch_summary,
-        "last_err": last_err,
+        "failed": failed,
+        "summary": summary,
+        "last_err": net_err,
     }
 
 
 def cmd_translate(args):
-    tl_dir = args.tl_dir
-    if not os.path.isdir(tl_dir):
-        print(f"Error: 目录不存在: {tl_dir}")
+    tl_dir = _resolve_cli_tl_dir(args.tl_dir)
+    if not tl_dir:
         sys.exit(1)
+    args.tl_dir = tl_dir
 
     cfg = load_config(args)
     glossary = load_glossary(cfg.get("glossary_path"))
@@ -1093,30 +1026,64 @@ def cmd_translate(args):
     print(f"Model: {cfg['model']}")
     print(f"批次大小: ~{cfg['batch_chars']} 字符/批")
     print(f"限速间隔: {cfg['batch_interval_sec']}s/批")
-    if cfg["verify_retries"] > 0:
-        print(f"校验重译: 失败时最多重译 {cfg['verify_retries']} 次")
-    else:
-        print("校验重译: 关闭（校验失败直接落 warn）")
+    print("输出协议: 纯文本（模型只写译文行；{...} 标签原样保留，脚本管变量还原与行对齐）")
+    print("校验兜底: 不做反馈重译，标签/变量校验不过落 warn（可用 --retry warn 重跑）")
     print(f"语言: {cfg['source_language']} → {cfg['target_language']}")
+    print(f"采样温度: {cfg['temperature']}")
     if glossary:
-        print(f"术语表: {cfg.get('glossary_path', '')} ({len(glossary)} 条)")
+        print(f"术语表: {cfg.get('glossary_path', '')} ({len(glossary)} 条，按批命中才提示)")
     else:
         print("术语表: 无")
     print()
 
     skip_same = getattr(args, "skip_same", False)
-    pending = collect_pending(tl_dir, skip_same=skip_same)
-    if not pending:
-        print("[OK] 没有待翻译条目")
-        return
-    if requests is None:
-        print("[ERROR] translate 需要 requests：python -m pip install requests")
-        return 1
+    retranslate = bool(getattr(args, "retranslate", False))
+    pending = collect_retranslate(tl_dir) if retranslate else collect_pending(tl_dir, skip_same=skip_same)
 
-    # 加载缓存，构建已完成索引
+    # 加载缓存并处理 --retry（放在 pending 判空之前：warn 可能已回填进 .rpy 而扫不到）
     cache = load_cache(tl_dir)
     cache["model"] = cfg["model"]
     cache["api_url"] = cfg["api_url"]
+    if retranslate:
+        # 重翻非空旧译文：先剔除本轮范围内旧缓存，杜绝旧 done 命中导致「假重翻」
+        pend_keys = {entry_key(e) for e in pending}
+        cache["entries"] = [e for e in cache["entries"] if entry_key(e) not in pend_keys]
+        print("重翻模式 (--retranslate): 包含已有非空译文；写回请用 apply --overwrite（自动 .bak）")
+    retry_mode = getattr(args, "retry", None)
+    removed_warn_map = {}
+    if retry_mode == "all":
+        cache["entries"] = []
+        print("--retry all: 已清空旧缓存，本次空译文全部重翻")
+    elif retry_mode == "warn":
+        removed_warn_entries = [e for e in cache["entries"] if e.get("status") == "warn"]
+        removed_warn_map = {entry_key(e): e for e in removed_warn_entries}
+        cache["entries"] = [e for e in cache["entries"] if e.get("status") != "warn"]
+        if removed_warn_entries:
+            print(f"--retry warn: 已清出 {len(removed_warn_entries)} 条 warn 缓存，重新翻译")
+        # 若 warn 曾被 --include-warnings 回填进 .rpy（new 非空），collect_pending 扫不到，
+        # 把缓存里的 warn 原文也补回 pending 一起重翻。
+        pend_keys = {entry_key(e) for e in pending}
+        extra_pending = []
+        for e in removed_warn_entries:
+            cand = {
+                "file": e["file"], "line": e["line"], "type": e["type"], "orig": e["orig"],
+            }
+            if e.get("char"):
+                cand["char"] = e["char"]
+            if entry_key(cand) not in pend_keys:
+                extra_pending.append(cand)
+                pend_keys.add(entry_key(cand))
+        if extra_pending:
+            pending = pending + extra_pending
+    elif retry_mode == "failed":
+        before_n = len(cache["entries"])
+        cache["entries"] = [e for e in cache["entries"] if e.get("status") != "failed"]
+        dropped = before_n - len(cache["entries"])
+        if dropped:
+            print(f"--retry failed: 已清出 {dropped} 条 failed 缓存，重新翻译")
+    if not pending:
+        print("[OK] 没有待翻译条目")
+        return
     done_keys = {entry_key(e) for e in cache["entries"] if reuse_cache_entry(e)}
     healing = [
         e for e in cache["entries"]
@@ -1128,8 +1095,8 @@ def cmd_translate(args):
             "丢回待翻译重翻"
         )
 
-    # warn 也属于已完成翻译：再次请求 API 只会重复写缓存。警告条目仍会在
-    # apply 前保留给用户检查，但不会被自动重翻。
+    # warn 属于已完成翻译，默认不自动重翻（要重翻用 --retry warn）；
+    # failed 不在 done_keys 里，空译文再次 translate 本来就会重试。
     todo = [e for e in pending if entry_key(e) not in done_keys]
     print(
         f"待翻译: {len(pending)} 总计 / {len(pending) - len(todo)} 已完成 / {len(todo)} 本次处理\n"
@@ -1143,44 +1110,52 @@ def cmd_translate(args):
     total_batches = len(batches)
     print(f"分批: {total_batches} 批\n")
 
-    system_prompt = build_system_prompt(
-        cfg["source_language"], cfg["target_language"]
-    )
+    system_prompt = build_plain_system_prompt(cfg["source_language"], cfg["target_language"])
 
     success = 0
     failed = 0
     warned = 0
-    repaired = 0
     t_start = time.time()
     workers = max(1, int(getattr(args, "workers", 1) or 1))
 
     def _report(res, batch_no, batch_len):
-        if res["failed"]:
+        if res["failed"] and not (res["success"] or res["warned"]):
             print(
                 f"  [批 {batch_no}/{total_batches}] ✗ 失败 ({batch_len} 条): "
                 f"{res['last_err']}"
             )
             return
         elapsed = time.time() - t_start
+        partial = f"（本批另有 {res['failed']} 条失败待重试）" if res["failed"] else ""
         print(
-            f"  [批 {batch_no}/{total_batches}] ✓ {batch_len} 条  累计 "
-            f"{success} 成功 / {repaired} 重译修复 / {warned} 警告 / "
-            f"{failed} 失败  ({elapsed:.0f}s)"
+            f"  [批 {batch_no}/{total_batches}] ✓ {batch_len - res['failed']}/{batch_len} 条  累计 "
+            f"{success} 成功 / {warned} 警告 / {failed} 失败{partial}  ({elapsed:.0f}s)"
         )
         for line in res["summary"]:
             print(line)
 
     def _commit(res):
-        nonlocal success, failed, warned, repaired
+        nonlocal success, failed, warned
         success += res["success"]
-        repaired += res["repaired"]
         warned += res["warned"]
         failed += res["failed"]
-        cache["entries"].extend(res["entries"])
+        new_keys = {entry_key(e) for e in res["entries"]}
+        old_map = {entry_key(x): x for x in cache["entries"]} if new_keys else {}
+        if new_keys:
+            # 重跑条目先剔除同 key 旧记录，避免缓存里同一句堆积多条
+            cache["entries"] = [e for e in cache["entries"] if entry_key(e) not in new_keys]
+        for e in res["entries"]:
+            # 重跑已有 warn 译文若遇网络失败，不覆盖掉原本可人工确认的旧 warn 译文
+            if e.get("status") == "failed" and e.get("trans") is None:
+                old_warn = old_map.get(entry_key(e)) or removed_warn_map.get(entry_key(e))
+                if old_warn and old_warn.get("status") == "warn" and old_warn.get("trans"):
+                    cache["entries"].append(old_warn)
+                    continue
+            cache["entries"].append(e)
 
     if workers > 1 and len(batches) > 1:
-        # --workers: 请求/解析/校验/重译都在工作线程里跑；缓存合并与写盘仍在
-        # 主线程串行（save_cache 只由主线程调用），所以缓存文件不会并发写坏。
+        # --workers: 请求/解析/校验都在工作线程里跑；缓存合并与写盘仍在主线程串行
+        # （save_cache 只由主线程调用），所以缓存文件不会并发写坏。
         # 并发时不 sleep 批间隔（并发度本身就是速率控制）。
         from concurrent.futures import ThreadPoolExecutor
 
@@ -1209,35 +1184,18 @@ def cmd_translate(args):
     print()
     print("=" * 50)
     print(
-        f"完成: {success} 成功（含 {repaired} 条重译修复）/ {warned} 警告 / "
-        f"{failed} 失败 / {len(todo)} 总计"
+        f"完成: {success} 成功 / {warned} 警告 / {failed} 失败 / {len(todo)} 总计"
     )
     print(f"耗时: {elapsed:.0f}s  平均: {elapsed / max(len(todo), 1):.1f}s/条")
     if warned:
         print(
-            f"\n有 {warned} 条警告（反馈重译 {cfg['verify_retries']} 次后仍不合格），"
-            "默认不会回填；人工修正缓存或确认后可用 --include-warnings 应用"
+            f"\n有 {warned} 条警告（标签/变量校验未过），默认不回填；"
+            "可用 --retry warn 重跑这些条目，或人工确认后加 --include-warnings 应用"
         )
     if failed:
-        print(f"\n{failed} 条失败，可用 --retry-failed 重试")
-    print(f'\n下一步: python autotranslate.py apply "{tl_dir}"')
-
-
-def cmd_translate_retry(args):
-    """重试失败的条目。"""
-    tl_dir = args.tl_dir
-    cache = load_cache(tl_dir)
-    failed_entries = [e for e in cache["entries"] if e.get("status") == "failed"]
-    if not failed_entries:
-        print("[OK] 没有失败的条目")
-        return
-    print(f"重试 {len(failed_entries)} 条失败条目...")
-
-    # 从缓存中移除失败条目，让它们重新进入 todo
-    cache["entries"] = [e for e in cache["entries"] if e.get("status") != "failed"]
-    save_cache(tl_dir, cache)
-    # 走正常 translate 流程
-    cmd_translate(args)
+        print(f"\n{failed} 条失败，再跑一次 translate（或加 --retry failed）即可重试")
+    print(f'\n下一步: python autotranslate.py apply "{tl_dir}"'
+          + (" --overwrite" if retranslate else ""))
 
 
 # ----------------------------------------------------------------------------
@@ -1246,10 +1204,10 @@ def cmd_translate_retry(args):
 
 
 def cmd_apply(args):
-    tl_dir = os.path.abspath(args.tl_dir)
-    if not os.path.isdir(tl_dir):
-        print(f"Error: 目录不存在: {tl_dir}")
+    tl_dir = _resolve_cli_tl_dir(args.tl_dir)
+    if not tl_dir:
         return 1
+    args.tl_dir = tl_dir
 
     # --input 模式: 从 JSON 文件加载翻译结果直接回填
     input_file = getattr(args, "input", None)
@@ -1307,7 +1265,9 @@ def cmd_apply(args):
 
         prepared = []
         for entry in sorted(entries, key=lambda item: item["line"]):
-            target, literal = find_target_line(lines, entry, allow_nonempty=False)
+            target, literal = find_target_line(
+                lines, entry, allow_nonempty=bool(getattr(args, "overwrite", False))
+            )
             if target < 0:
                 print(
                     f"  [SKIP] {rel_path}:{entry['line']} "
@@ -1363,14 +1323,187 @@ def cmd_apply(args):
     return 0 if total else 1
 
 
+def _strip_outer_quotes(text):
+    """剥掉 AI 多包的一层英文双引号（仅当整串恰好是一对完整包裹引号时）。"""
+    if (
+        isinstance(text, str)
+        and len(text) >= 2
+        and text.startswith('"')
+        and text.endswith('"')
+        and re.fullmatch(r'"(?:[^"\\]|\\.)*"', text)
+    ):
+        return text[1:-1]
+    return text
+
+
+def _orig_candidates(orig):
+    """返回 orig 的可接受原文形式（原样 + 去掉多余外层引号版本）。"""
+    out = {orig}
+    unq = _strip_outer_quotes(orig)
+    if unq != orig:
+        out.add(unq)
+    return out
+
+
+def _iter_source_anchors(lines):
+    """收集文件中全部原文锚点：``(0基行索引, mode, 解码后原文)``。
+
+    mode 为 ``on``（strings 的 ``old`` 行）或 ``dlg``（``# 角色 "原文"`` 注释）。
+    """
+    anchors = []
+    for idx, line in enumerate(lines):
+        old_lit = parse_old_line(line)
+        if old_lit is not None:
+            anchors.append((idx, "on", old_lit.value))
+            continue
+        comment = parse_original_comment(line)
+        if comment is not None:
+            anchors.append((idx, "dlg", comment[0].value))
+    return anchors
+
+
+def _find_after_anchor(lines, anchor_idx0, mode, orig_value, char_want, allow_nonempty):
+    """在给定原文锚点之后定位可写入的译文行，返回 ``(target_idx, literal)`` 或 ``(-1, None)``。"""
+    sub = {
+        "line": anchor_idx0 + 1,  # find_target_line 的 line 为 1 基锚点行号
+        "orig": orig_value,
+        "type": "on" if mode == "on" else ("cd" if char_want else "t"),
+        "char": char_want or "",
+    }
+    target, literal = find_target_line(lines, sub, allow_nonempty=allow_nonempty)
+    if target < 0 or literal is None:
+        return -1, None
+    if char_want and mode != "on":
+        parsed = parse_translation_line(lines[target])
+        speaker = parsed[1] if parsed is not None else ""
+        if speaker != char_want:
+            return -1, None
+    return target, literal
+
+
+def _locate_json_target(lines, entry, allow_nonempty, anchor_cache=None):
+    """按宽松输入定位唯一安全的目标译文行。
+
+    返回 ``(target_idx, literal, err_reason)``：成功时 ``err_reason`` 为空串。
+    优先走给定 ``line``；未给或定位失败时按 ``orig`` 全文唯一匹配兜底；
+    多处相同原文无法确定时拒绝猜测并列出候选行号。
+    """
+    orig = entry["orig"]
+    accept = _orig_candidates(orig)
+    char_want = entry.get("char") if isinstance(entry.get("char"), str) else ""
+    type_hint = entry.get("type") if entry.get("type") in ("tb", "on", "cd") else None
+    line_val = entry.get("line")
+
+    if isinstance(line_val, int) and not isinstance(line_val, bool):
+        # 1) 严格按原 line 约定（1 基注释/old 行号）走一次
+        strict_entry = {
+            "line": line_val,
+            "orig": orig,
+            "type": type_hint or ("on" if _is_old_anchor(lines, line_val - 1, accept) else "t"),
+            "char": char_want if type_hint in (None, "cd") else "",
+        }
+        if strict_entry["type"] != "cd":
+            strict_entry["char"] = ""
+        t_idx, lit = find_target_line(lines, strict_entry, allow_nonempty=allow_nonempty)
+        if t_idx >= 0 and lit is not None:
+            if char_want and type_hint != "on":
+                parsed = parse_translation_line(lines[t_idx])
+                speaker = parsed[1] if parsed is not None else ""
+                if speaker == char_want:
+                    return t_idx, lit, ""
+            elif not char_want:
+                return t_idx, lit, ""
+        # 2) 容错常见错位：把译文行号当 line、或 0 基行号差 1（仅在原文 orig 吻合时采信）
+        for anchor_idx0 in (line_val - 1, line_val - 2, line_val):
+            for a_idx0, mode, a_val in _get_anchors(lines, anchor_cache):
+                if a_idx0 == anchor_idx0 and a_val in accept:
+                    t_idx, lit = _find_after_anchor(
+                        lines, a_idx0, mode, a_val, char_want, allow_nonempty
+                    )
+                    if t_idx >= 0 and lit is not None:
+                        return t_idx, lit, ""
+
+    # 3) 按 orig 匹配所有原文锚点
+    matched = [
+        (a_idx0, mode, a_val)
+        for a_idx0, mode, a_val in _get_anchors(lines, anchor_cache)
+        if a_val in accept
+    ]
+    if not matched:
+        return -1, None, (
+            f"原文在该文件未找到（orig 需与 old 或 # 注释里的原文一字不差）：{orig[:60]!r}"
+        )
+
+    if type_hint:
+        want_mode = "on" if type_hint == "on" else "dlg"
+        typed = [m for m in matched if m[1] == want_mode]
+        if typed:
+            matched = typed
+
+    found = []
+    seen_targets = set()
+    for a_idx0, mode, a_val in matched:
+        t_idx, lit = _find_after_anchor(
+            lines, a_idx0, mode, a_val, char_want, allow_nonempty
+        )
+        if t_idx >= 0 and lit is not None and t_idx not in seen_targets:
+            seen_targets.add(t_idx)
+            found.append((t_idx, lit))
+
+    if len(found) == 1:
+        return found[0][0], found[0][1], ""
+    if len(found) > 1:
+        if all(lit.value == entry["trans"] for _t, lit in found):
+            return found[0][0], found[0][1], ""
+        cand_lines = sorted(
+            a_idx0 + 1 for a_idx0, _m, _v in matched
+        )[:8]
+        return -1, None, (
+            f"原文在该文件对应 {len(found)} 处可写位置，无法确定改哪一处，未写入；"
+            f"请给该条补 \"line\"（#注释/old 行的 1 基行号）指定其一，候选行号：{cand_lines}"
+        )
+
+    # 原文在但一个可写槽位都没拿到：区分「未开覆盖」与「结构问题」
+    if not allow_nonempty:
+        non_empty_found = False
+        for a_idx0, mode, a_val in matched:
+            t_idx, _lit = _find_after_anchor(
+                lines, a_idx0, mode, a_val, char_want, True
+            )
+            if t_idx >= 0:
+                non_empty_found = True
+                break
+        if non_empty_found:
+            return -1, None, "目标译文已非空，跳过（覆盖旧译需加 --overwrite）"
+
+    return -1, None, "找到原文锚点，但未找到匹配的可回填译文行（或角色 char 不匹配）"
+
+
+def _get_anchors(lines, anchor_cache):
+    if anchor_cache is not None:
+        key = id(lines)
+        if key not in anchor_cache:
+            anchor_cache[key] = _iter_source_anchors(lines)
+        return anchor_cache[key]
+    return _iter_source_anchors(lines)
+
+
+def _is_old_anchor(lines, idx0, accept):
+    if 0 <= idx0 < len(lines):
+        lit = parse_old_line(lines[idx0])
+        return lit is not None and lit.value in accept
+    return False
+
+
 def _apply_from_json(tl_dir, json_path, dry_run=False, overwrite=False):
     """从 JSON 加载翻译结果并安全回填。
 
-    JSON 格式: ``[{"file": "相对路径", "line": 行号, "type": "tb/on/cd",
-    "orig": "原文", "trans": "译文", "char": "角色变量"(cd类型)}, ...]``。
+    极简格式：每条只需 ``file``（相对 tl 目录路径）、``orig``（原文）、``trans``（译文）。
+    ``line``（注释/old 行的 1 基行号）、``type``、``char`` 均可选；未给 ``line`` 时按
+    ``orig`` 在该文件内唯一匹配定位，多处歧义则拒写并列出候选行号。
 
-    默认只写空译文并要求行号处的原文完全匹配。覆盖非空译文必须显式传入
-    ``--overwrite``；路径越界、格式标记损坏或角色不匹配都会跳过。
+    默认只写空译文；覆盖非空译文必须显式传入 ``--overwrite``。路径越界、标签/插值
+    格式损坏或角色不匹配都会跳过并说明原因。
     """
     if not os.path.isfile(json_path):
         print(f"Error: JSON 文件不存在: {json_path}")
@@ -1385,29 +1518,52 @@ def _apply_from_json(tl_dir, json_path, dry_run=False, overwrite=False):
 
     if isinstance(items, dict) and isinstance(items.get("entries"), list):
         items = items["entries"]
+    elif isinstance(items, dict):
+        items = [items]
     if not isinstance(items, list):
-        print("[ERROR] JSON 顶层必须是数组，或含 entries 数组的对象")
+        print("[ERROR] JSON 顶层必须是数组、单条对象，或含 entries 数组的对象")
         return 1
 
     valid = []
-    for item in items:
+    invalid_reasons = []
+    for idx, item in enumerate(items, 1):
         if not isinstance(item, dict):
+            invalid_reasons.append(f"第 {idx} 项不是对象")
             continue
-        if not isinstance(item.get("trans"), str) or item["trans"] == "":
+        rel = item.get("file")
+        if not isinstance(rel, str) or not rel:
+            invalid_reasons.append(f"第 {idx} 项缺少字符串字段 file")
             continue
-        if not isinstance(item.get("orig"), str):
+        if safe_project_path(tl_dir, rel) is None:
+            invalid_reasons.append(f"第 {idx} 项 file 非法或越界: {rel!r}")
             continue
-        if not isinstance(item.get("line"), int) or isinstance(item["line"], bool):
+        orig = item.get("orig")
+        trans = item.get("trans")
+        if not isinstance(orig, str) or not orig:
+            invalid_reasons.append(f"第 {idx} 项 ({rel}) 缺少非空字符串 orig")
             continue
-        if item.get("type", "tb") not in ("tb", "on", "cd"):
+        if not isinstance(trans, str) or trans == "":
+            invalid_reasons.append(f"第 {idx} 项 ({rel}) 缺少非空字符串 trans")
             continue
-        if safe_project_path(tl_dir, item.get("file")) is None:
-            print(f"  [SKIP] 非法路径: {item.get('file')!r}")
-            continue
-        valid.append(item)
+
+        norm = dict(item)
+        norm["file"] = rel
+        norm["orig"] = orig
+        norm["trans"] = _strip_outer_quotes(trans)
+        ln = item.get("line")
+        if isinstance(ln, int) and not isinstance(ln, bool):
+            norm["line"] = ln
+        elif isinstance(ln, str) and ln.strip().isdigit():
+            norm["line"] = int(ln.strip())
+        else:
+            norm.pop("line", None)
+        valid.append(norm)
 
     if not valid:
-        print("[ERROR] JSON 中没有结构有效的可回填翻译条目")
+        print("[ERROR] JSON 中没有结构有效的可回填翻译条目。")
+        print('每条最少只需: {"file": "chapters/ch1.rpy", "orig": "Hello", "trans": "你好"}（line/type 可选）')
+        for reason in invalid_reasons[:10]:
+            print(f"  - {reason}")
         return 1
 
     by_file = {}
@@ -1416,11 +1572,14 @@ def _apply_from_json(tl_dir, json_path, dry_run=False, overwrite=False):
 
     total = 0
     skipped = len(items) - len(valid)
+    anchor_cache = {}
     print(
         f"从 {json_path} 加载 {len(valid)} 条有效翻译，回填到 {len(by_file)} 个文件"
         + ("（DRY-RUN，不实际写入）" if dry_run else "")
         + ("（允许覆盖非空译文）" if overwrite else "（仅写空译文）")
     )
+    if invalid_reasons:
+        print(f"（另有 {len(invalid_reasons)} 条结构不完整已跳过，示例：{invalid_reasons[0]}）")
     print()
 
     for rel_path, entries in sorted(by_file.items()):
@@ -1433,24 +1592,26 @@ def _apply_from_json(tl_dir, json_path, dry_run=False, overwrite=False):
         lines, newline = read_text_lines(abs_path)
 
         prepared = []
-        for entry in sorted(entries, key=lambda item: item["line"]):
+        sortable = sorted(
+            entries, key=lambda item: (item.get("line") is None, item.get("line") or 0)
+        )
+        for entry in sortable:
+            line_label = entry.get("line") or "auto"
             issues = validate_translation(entry["orig"], entry["trans"])
             if issues:
-                print(f"  [SKIP] {rel_path}:{entry['line']} 译文格式异常: {issues}")
+                print(f"  [SKIP] {rel_path}:{line_label} 译文格式异常: {issues}")
+                skipped += 1
                 continue
-            target, literal = find_target_line(
-                lines,
-                entry,
-                allow_nonempty=overwrite,
+            target, literal, err = _locate_json_target(
+                lines, entry, allow_nonempty=overwrite, anchor_cache=anchor_cache
             )
             if target < 0:
-                print(
-                    f"  [SKIP] {rel_path}:{entry['line']} "
-                    "原文/角色已变化、目标非空或找不到安全位置"
-                )
+                print(f"  [SKIP] {rel_path}:{line_label} {err}")
+                skipped += 1
                 continue
             if literal.value == entry["trans"]:
                 print(f"  [SAME] {rel_path}:{target + 1} 已经是目标译文")
+                skipped += 1
                 continue
 
             old_line = lines[target]
@@ -1463,7 +1624,6 @@ def _apply_from_json(tl_dir, json_path, dry_run=False, overwrite=False):
                 lines[target] = new_line
             prepared.append(entry)
 
-        skipped += len(entries) - len(prepared)
         if dry_run:
             total += len(prepared)
             continue
@@ -1499,7 +1659,10 @@ def _apply_from_json(tl_dir, json_path, dry_run=False, overwrite=False):
 
 
 def cmd_status(args):
-    tl_dir = args.tl_dir
+    tl_dir = _resolve_cli_tl_dir(args.tl_dir)
+    if not tl_dir:
+        sys.exit(1)
+    args.tl_dir = tl_dir
     pending = collect_pending(tl_dir, skip_same=getattr(args, "skip_same", False))
     cache = load_cache(tl_dir)
 
@@ -1537,29 +1700,21 @@ def positive_int(value):
     return number
 
 
-def non_negative_int(value):
-    number = int(value)
-    if number < 0:
-        raise argparse.ArgumentTypeError("必须是不小于 0 的整数")
-    return number
-
-
 def main():
     ap = argparse.ArgumentParser(
-        description="Ren'Py TL 增量批量翻译工具（统一管线）",
+        description="Ren'Py TL 增量批量翻译工具（纯文本管线）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""\
 Examples:
   python autotranslate.py scan      "game/tl/schinese"
   python autotranslate.py scan      "game/tl/schinese" --dry-run --skip-same
-  python autotranslate.py translate "game/tl/schinese"
-  python autotranslate.py translate "game/tl/schinese" --api-url http://127.0.0.1:52704/v1/chat/completions --model glm-5
-  python autotranslate.py translate "game/tl/schinese" --skip-same --max-chars 800
+  python autotranslate.py translate "game/tl/schinese" --api-url http://127.0.0.1:1234/v1/chat/completions --model my-model
+  python autotranslate.py translate "game/tl/schinese" --skip-same --max-chars 400
   python autotranslate.py translate "game/tl/schinese" -g glossary.json
-  python autotranslate.py translate "game/tl/schinese" --retry-failed
+  python autotranslate.py translate "game/tl/schinese" --retry warn
   python autotranslate.py apply     "game/tl/schinese" --dry-run
   python autotranslate.py apply     "game/tl/schinese"
-  python autotranslate.py apply     "game/tl/schinese" --input translations.json
+  python autotranslate.py apply     "<项目根或tl目录>" --input translations.json --overwrite
   python autotranslate.py apply     "game/tl/schinese" --include-warnings
   python autotranslate.py status    "game/tl/schinese"
 
@@ -1589,7 +1744,7 @@ API key:
     p_trans.add_argument(
         "--max-chars",
         type=positive_int,
-        help="每批最大字符数 (覆盖默认)",
+        help="每批最大字符数 (默认 500)",
     )
     p_trans.add_argument(
         "--source-language",
@@ -1602,29 +1757,42 @@ API key:
     p_trans.add_argument(
         "--glossary",
         "-g",
-        help="术语表 JSON 文件路径（预替换人名，避免 LLM 翻错）",
+        help="术语表 JSON 路径（仅在本批命中时在提示里附译名对照，不改写原文）",
     )
     p_trans.add_argument("--skip-same", action="store_true", help="也翻译原文=译文条目")
     p_trans.add_argument(
-        "--verify-retries",
-        type=non_negative_int,
-        help="校验失败后把 issues 反馈给模型重译该条的最大次数（默认 1，0 关闭）",
+        "--retranslate",
+        action="store_true",
+        help="重翻已有非空旧译文（收全部含文本台词与 strings 块，不复用旧 done 缓存；写回用 apply --overwrite）",
     )
-    p_trans.add_argument("--retry-failed", action="store_true", help="只重试失败的条目")
+    p_trans.add_argument(
+        "--retry",
+        choices=["failed", "warn", "all"],
+        default=None,
+        help="重跑范围：failed 清 failed 缓存重翻（空译文失败项默认识别重试）；warn 重翻格式警告项（含已回填 warn）；all 清空全部缓存重翻",
+    )
+    p_trans.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help="采样温度 (默认 0.2，偏稳)",
+    )
     p_trans.add_argument(
         "--workers",
         type=int,
         default=1,
         metavar="N",
-        help="并发批数（默认 1 = 串行；本地端点可开 4 路。请求/校验/重译并发，"
-             "缓存合并与写盘仍在主线程；并发时不 sleep 批间隔）",
+        help="并发批数（默认 1 = 串行；本地端点可开 4 路。请求/校验并发，缓存合并与写盘仍在主线程）",
     )
     p_trans.set_defaults(func=cmd_translate)
 
     p_apply = sub.add_parser("apply", help="把缓存写回 .rpy")
     p_apply.add_argument("tl_dir")
     p_apply.add_argument("--dry-run", action="store_true", help="只预览不写入")
-    p_apply.add_argument("--input", help="从 JSON 加载翻译结果回填（非缓存）")
+    p_apply.add_argument(
+        "--input",
+        help='从 JSON 回填（每条只需 file/orig/trans，line 可选；格式如 [{"file":"a.rpy","orig":"Hi","trans":"嗨"}]）',
+    )
     p_apply.add_argument(
         "--include-warnings",
         action="store_true",
@@ -1633,7 +1801,7 @@ API key:
     p_apply.add_argument(
         "--overwrite",
         action="store_true",
-        help="JSON 回填时允许覆盖非空译文（默认禁止）",
+        help="允许覆盖非空译文（含缓存模式与 --input；默认禁止）",
     )
     p_apply.set_defaults(func=cmd_apply)
 
@@ -1643,10 +1811,7 @@ API key:
     p_status.set_defaults(func=cmd_status)
 
     args = ap.parse_args()
-    if getattr(args, "retry_failed", False):
-        result = cmd_translate_retry(args)
-    else:
-        result = args.func(args)
+    result = args.func(args)
     return result if isinstance(result, int) else 0
 
 

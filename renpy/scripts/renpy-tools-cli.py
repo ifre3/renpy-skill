@@ -347,10 +347,86 @@ def _optional_requirement(name, project, child_args):
             if os.path.basename(root).lower() == "game":
                 root = os.path.dirname(root)
         lock = os.path.join(root, ".cache", "term_lock.json")
-        if not os.path.isfile(lock):
-            return ("无术语锁 .cache/term_lock.json（先 make_glossary 建锁；"
-                    "或单跑 termlock --lock <文件>）")
+        gloss = os.path.join(root, "glossary.json")
+        if not os.path.isfile(lock) and not os.path.isfile(gloss):
+            return ("无术语锁 .cache/term_lock.json 或 glossary.json（先建 glossary.json "
+                    "或 make_glossary 建锁；或单跑 termlock --lock <文件>）")
     return None
+
+
+def run_tcheck(child_args):
+    """轻量三检：并发跑 tlcheck + integrity + termlock（无术语表自动跳过 termlock，输出按序打印）。
+
+    退出码：0 = 全过（或 termlock 因无术语表跳过且其余全过）；1 = 至少一项检查未通过；
+    2 = 路径或参数错误。
+    """
+    parser = argparse.ArgumentParser(
+        prog="renpy-tools-cli.py tcheck",
+        description="翻译后轻量三检：tlcheck + integrity + termlock",
+    )
+    parser.add_argument("path", nargs="?", help="游戏根目录、game 目录或 game/tl/<lang> 目录")
+    parser.add_argument("-l", "--lang", default=None, help="目标语言码（不传时单语言目录自动识别）")
+    parser.add_argument("--strict", action="store_true", help="termlock 的 MIXED 也计为失败")
+    try:
+        args = parser.parse_args(child_args)
+    except SystemExit as exc:
+        code = exc.code
+        return int(code) if isinstance(code, int) else 2
+
+    if not args.path:
+        parser.print_usage()
+        print("tcheck: 缺少路径参数，例：python renpy-tools-cli.py tcheck <游戏根目录> -l schinese")
+        return 2
+
+    try:
+        project_root, _game_dir, tl_dir, lang = lang_names.resolve_tl_context(args.path, args.lang)
+    except lang_names.TLDirError as exc:
+        print(f"[ERROR] {exc}")
+        return 2
+
+    print("=" * 60)
+    print(f"轻量三检  目录: {tl_dir}  语言: {lang}")
+    print("=" * 60)
+
+    results = []
+    jobs = [
+        ("tlcheck", [str(tl_dir), "-l", lang], None, False),
+        ("integrity", [str(tl_dir), "-l", lang], None, False),
+    ]
+    lock_file = os.path.join(str(project_root), ".cache", "term_lock.json")
+    gloss_file = os.path.join(str(project_root), "glossary.json")
+    has_lock = os.path.isfile(lock_file) or os.path.isfile(gloss_file)
+    if has_lock:
+        term_args = [str(project_root), "-l", lang]
+        if args.strict:
+            term_args.append("--strict")
+        jobs.append(("termlock", term_args, None, False))
+
+    # 三检全部只读、互不依赖，并发跑让墙钟接近最慢一项；输出仍按固定顺序整段打印
+    raw_results = _run_jobs(jobs)
+    labels = ["tlcheck", "integrity", "termlock"] if has_lock else ["tlcheck", "integrity"]
+    for label, (rc, text) in zip(labels, raw_results):
+        print(f"\n--- [{label}] ---")
+        if text:
+            sys.stdout.write(text if text.endswith("\n") else text + "\n")
+        sys.stdout.flush()
+        results.append((label, rc))
+
+    if not has_lock:
+        print("\n--- [termlock] SKIP（无术语表 glossary.json / term_lock.json，跳过不算失败） ---")
+        results.append(("termlock", None))
+
+    print("\n===== 三检汇总 =====")
+    failed = 0
+    for label, rc in results:
+        if rc is None:
+            print(f"  {label:10s}: 跳过（无术语表）")
+        elif rc == 0:
+            print(f"  {label:10s}: 通过")
+        else:
+            print(f"  {label:10s}: 未通过（rc={rc}，详情见上方输出）")
+            failed += 1
+    return 1 if failed else 0
 
 
 def run_all(child_args):
@@ -555,7 +631,8 @@ def main(argv=None):
         for name in TOOL_DESC:
             if name not in grouped:
                 print(f"  {name:14s} {TOOL_DESC[name]}")
-        print("\n批量: python renpy-tools-cli.py all <项目目录> -l <语言>")
+        print("\n轻量三检: python renpy-tools-cli.py tcheck <项目目录或tl目录> [-l 语言]  (tlcheck + integrity + termlock)")
+        print("批量: python renpy-tools-cli.py all <项目目录> -l <语言>")
         print("      默认只打结论 + 证据行（完整原文落 <项目>/.cache/audit/）；-v/--verbose 打每项检查原文")
         print("机器可读: 上面这条加 --json（一份汇总 + 每项日志落 <项目>/.cache/audit/）")
         print("子命令也可按文件名叫（check_term_lock / add_fonts / tl_check 等别名自动解析）")
@@ -566,6 +643,9 @@ def main(argv=None):
 
     if cmd == "all":
         return run_all(child_args)
+
+    if cmd in ("tcheck", "tlqc"):
+        return run_tcheck(child_args)
 
     if cmd == "state":
         import state_ledger
@@ -587,13 +667,13 @@ def main(argv=None):
         return run_script(cmd, child_args)
 
     print(f"未知命令: {cmd}")
-    candidates = list(TOOL_SCRIPTS) + list(REG.ALIASES) + ["all", "list", "state", "docs", "feedback"]
+    candidates = list(TOOL_SCRIPTS) + list(REG.ALIASES) + ["all", "tcheck", "list", "state", "docs", "feedback"]
     hits = difflib.get_close_matches(cmd, candidates, n=3, cutoff=0.5)
     if hits:
         print("你是不是想用: " + "  /  ".join(hits))
         print("看全部子命令: python renpy-tools-cli.py list")
     else:
-        print(f"可用: {', '.join(TOOL_SCRIPTS.keys())}, all, list, state, docs, feedback")
+        print(f"可用: {', '.join(TOOL_SCRIPTS.keys())}, all, tcheck, list, state, docs, feedback")
     return 2
 
 

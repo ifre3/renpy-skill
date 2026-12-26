@@ -146,5 +146,24 @@ class TestTLDirInference(unittest.TestCase):
         self.assertEqual(ctx.tl_dir, game / "tl" / "japanese")
 
 
+    def test_resolve_tl_context_accepts_root_game_and_tl_dir(self):
+        root, game = self._project(["japanese"])
+        expected = (root.resolve(), game.resolve(), (game / "tl" / "japanese").resolve(), "japanese")
+        for given in (root, game, game / "tl" / "japanese", str(game)):
+            with self.subTest(given=str(given)):
+                self.assertEqual(lang_names.resolve_tl_context(given), expected)
+
+    def test_resolve_tl_context_multi_lang_and_conflicts(self):
+        root, game = self._project(["schinese", "japanese"])
+        with self.assertRaises(lang_names.TLDirError):
+            lang_names.resolve_tl_context(root)
+        _pr, _g, tl, lg = lang_names.resolve_tl_context(root, "japanese")
+        self.assertEqual((tl, lg), ((game / "tl" / "japanese").resolve(), "japanese"))
+        with self.assertRaises(lang_names.TLDirError):
+            lang_names.resolve_tl_context(game / "tl" / "japanese", "schinese")
+        with self.assertRaises(lang_names.TLDirError):
+            lang_names.resolve_tl_context(root / "not_exist")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -140,6 +140,35 @@ def resolve_tl_dir(project, lang=None):
     return _game_dir(project) / "tl" / resolve_tl_lang(project, lang)
 
 
+def resolve_tl_context(path, lang=None):
+    """项目根 / game 目录 / game/tl/<lang> 目录 → ``(project_root, game_dir, tl_dir, lang)``。
+
+    解决各工具入口「有的要项目根、有的要 tl 目录」容易传错层级的问题。
+    直接传 ``.../tl/<lang>`` 时以该目录名为准；传项目根或 game 目录时按
+    ``resolve_tl_lang`` 推断语言（显式 lang 优先，单语言目录自动识别）。
+    目录不存在或语言无法确定时抛 ``TLDirError``。返回均为 ``Path``。
+    """
+    p = Path(path or ".").resolve()
+    if not p.is_dir():
+        raise TLDirError(f"目录不存在：{p}")
+    if p.parent.name == "tl":
+        if lang and p.name != lang:
+            raise TLDirError(f"传入目录是 {p.name}，但指定了 -l {lang}，请确认目标语言")
+        game_dir = p.parent.parent
+        project_root = game_dir.parent if game_dir.name == "game" else game_dir
+        return project_root, game_dir, p, p.name
+
+    game_dir = _game_dir(p)
+    resolved_lang = resolve_tl_lang(game_dir, lang)
+    tl_dir = game_dir / "tl" / resolved_lang
+    if not tl_dir.is_dir():
+        langs = detect_tl_langs(game_dir)
+        hint = f"（现有语言目录：{', '.join(langs)}，用 -l 指定其一）" if langs else "（先建翻译目录）"
+        raise TLDirError(f"没有 tl 目录：{tl_dir}{hint}")
+    project_root = game_dir.parent if game_dir.name == "game" else game_dir
+    return project_root, game_dir, tl_dir, resolved_lang
+
+
 # 提示词用中文撰写；这里仅判断哪些目标可沿用中文专属例句。
 _CHINESE_TARGET_ALIASES = frozenset({
     "schinese", "tchinese", "chinese", "zh", "zh-cn", "zh_cn",

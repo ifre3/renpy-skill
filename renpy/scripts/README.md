@@ -21,6 +21,7 @@ python renpy-tools-cli.py list           # 门面可用的全部子命令
 
 ```bash
 python renpy-tools-cli.py list                          # 列出所有工具
+python renpy-tools-cli.py tcheck MyGame-1.0-pc            # 翻译后轻量三检：tlcheck + integrity + termlock
 python renpy-tools-cli.py all MyGame-1.0-pc -l schinese # 一键体检（全部只读检查）
 python renpy-tools-cli.py all MyGame-1.0-pc --json       # 同上，输出机器可读汇总
 python renpy-tools-cli.py state show MyGame-1.0-pc       # 长流程账本（续跑先看这个）
@@ -30,6 +31,8 @@ python renpy-tools-cli.py lint MyGame-1.0-pc --sdk D:/renpy-sdk              # S
 python checks/tl_check.py MyGame-1.0-pc                                    # 术语一致性自动探测项目根术语表
 python checks/tl_check.py MyGame-1.0-pc --stale                              # 源文漂移/孤儿译文块（可选）
 ```
+
+**轻量三检用 `tcheck`**：`tcheck <项目根/game目录/tl目录> [-l 语言]` 只跑回填后最核心的 `tlcheck` + `integrity` + `termlock`（无术语表时 `termlock` 自动跳过不算失败；三检只读并发执行、输出按序打印，墙钟接近最慢一项），汇总退出码 `0` = 通过、`1` = 至少一项未过、`2` = 路径/参数错误。需要查全部项目问题（UI/字体/按钮/覆盖度等）再跑 `all`。
 
 `all` 覆盖的项以 `python renpy-tools-cli.py list` 输出为准（`ALL_GROUP` 是唯一出处）。四点与直觉不同，按下面理解才不会误判：
 
@@ -78,7 +81,17 @@ python autotranslate.py apply game/tl/schinese                        # 4. 回�
 - `.bak` + 原子替换；备份失败即停止（fail-closed）。
 - 只有 `translate` 子命令需要 `requests`；`scan/apply/status` 无需第三方库。
 
-回填 JSON 格式：`[{"file": "chapters/ch1.rpy", "line": 123, "type": "cd", "char": "c_mc", "orig": "Hello [name!t]", "trans": "你好 [name!t]"}]`——`line` 是 `# ...` 注释或 `old` 行的 1 基行号，`orig` 必须与当前文件完全一致。润色管线产出同样走这条通道。
+CLI 的 `tl_dir` 位置参数传**项目根目录、`game` 目录或 `game/tl/<lang>` 目录**均可（自动定位翻译目录）。
+
+回填 JSON 格式（`apply --input <json>`）——**每条只需三个字段**：
+
+```json
+[{"file": "chapters/ch1.rpy", "orig": "Hello [name!t]", "trans": "你好 [name!t]"}]
+```
+
+- `file` 相对翻译目录；`orig` 须与 `old` 行或 `#` 注释里的原文一致；`trans` 写译文内容本身（不用自带外层英文引号）。
+- `line`（`#` 注释或 `old` 行的 1 基行号）、`type`（`tb`/`on`/`cd`）、`char` 全部可选。不给 `line` 时按 `orig` 在该文件内**唯一匹配**定位；同一原文多处匹配会**拒写并列出候选行号**（补 `line` 再跑即可）；`line` 填偏了但原文吻合也会自动兜底定位。覆盖已有非空旧译仍需显式加 `--overwrite`（默认只写空译文）。
+- 安全规则不变（只填空或显式 `--overwrite`、原文锚点与角色核对、标签/插值校验、路径不越界、`.bak` + 原子替换）。润色管线产出的带 `line/type/char` 完整 JSON 同样原样兼容。
 
 ## polish/ — 译文润色（trans 的下游）
 
@@ -140,13 +153,29 @@ python fix_lang_button.py <game> --apply                  # 修语言按钮写�
 
 ## 回归测试
 
-纯标准库 unittest，无需 pytest：
+纯标准库 unittest，无需 pytest。**先分清两件事，别把测试用错地方**：
+
+1. **用 skill 翻译游戏（普通用户 / 执行翻译任务的 AI）不需要跑这里的 `unittest`。** 这些是「测 skill 脚本自身逻辑」的开发测试，不检查你的游戏译文；检查游戏译文跑 `renpy-tools-cli.py tcheck <项目目录>` 即可（直接扫游戏 `.rpy`，秒级）。
+2. **改 skill 源码时才跑开发测试，日常默认只跑对应的「测试类」，不要上来就跑全量。**
 
 ```bash
 cd tests
-python -m unittest discover -v            # 全量（约 3–4 分钟）
-python -m unittest test_tl_check_crash -v # 单个模块：文件即契约，名字见 INDEX.md
+
+# 日常按场景只跑对应测试类（进程内直跑，通常亚秒到几秒出反馈）
+python -m unittest test_renpy_tools.TestProtectionAndJsonApply test_renpy_tools.TestJsonApplyMinimal  # 改 apply / JSON 回填
+python -m unittest test_term_lock                                                                        # 改 termlock
+python -m unittest test_lang_names.TestTLDirInference                                                    # 改语言/路径推断
+python -m unittest test_tl_check_crash -k glossary                                                       # 改 tlcheck 某判据：用 -k 过滤相关测试
+python -m unittest test_cli_surface.TestTCheckCommand                                                    # 改门面 tcheck 子命令
+
+# 以下才需要跑慢契约测试或全量：
+# - 改了门面注册表/契约（test_tool_registry、test_checker_contract）或整个门面 --help 契约（test_cli_surface 整文件）
+# - 改了公共解析/路径底层（shared/rpy_syntax.py、shared/lang_names.py、shared/base_checker.py）→ 相关类测完后再跑一次全量兜底
+# - 准备打包发版前 → 跑一次全量
+python -m unittest discover            # 全量（分钟级，仅作兜底，不作日常单点修改的第一步反馈）
 ```
+
+为什么按「测试类」拆而不是按「测试文件」拆：`test_cli_surface`（逐个起子进程跑 `--help`）和 `test_tool_registry`（逐个实跑检查器）这类契约测试**一个文件就要跑几十秒**；改函数逻辑时跑它们纯属白等。`unittest` 原生支持「模块.类名」和 `-k 关键字`，不装 pytest 也能把反馈压到一秒级。
 
 跑测试会生成 `__pycache__`（`.gitignore` 已忽略；分发前请清理），可用 `PYTHONDONTWRITEBYTECODE=1` 禁止生成。
 

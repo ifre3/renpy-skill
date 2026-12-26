@@ -374,6 +374,33 @@ class TestGlossaryKeepDirective(unittest.TestCase):
         issues = self._issues("I enter the skate park.", "我走进滑板公园。", terms)
         self.assertNotIn("术语未落实", {k for _, _lv, k, _ in issues})
 
+    def test_plain_term_ignores_bracket_interpolation_names(self):
+        """变量插值 `[c_saki_master_name]` 里的 saki 不是正文英文人名，不误报。"""
+        terms = self._terms([{"src": "Saki", "dst": "咲"}])
+        issues = self._issues(
+            '"[c_saki_master_name], of course."',
+            '"[c_saki_master_name]，当然。"',
+            terms,
+        )
+        self.assertNotIn("术语未落实", {k for _, _lv, k, _ in issues})
+        issues_bad = self._issues("Saki smiled at me.", "沙琪对我笑了。", terms)
+        self.assertIn("术语未落实", {k for _, _lv, k, _ in issues_bad})
+
+    def test_plain_term_allows_stutter_ellipsis_and_tags_in_dst(self):
+        """口吃断字 `N-nami?` → `奈...美？` 与标签截断 `伊{i}香{/i}` 均算落实定稿名。"""
+        terms = self._terms([{"src": "Nami", "dst": "奈美"}])
+        issues = self._issues("N-nami?", "奈...美？", terms)
+        self.assertNotIn("术语未落实", {k for _, _lv, k, _ in issues})
+        terms2 = self._terms([{"src": "Ikari", "dst": "伊香"}])
+        issues2 = self._issues("Ikari!", "{i}伊{/i}香！", terms2)
+        self.assertNotIn("术语未落实", {k for _, _lv, k, _ in issues2})
+
+    def test_keep_term_ignores_name_inside_interpolation(self):
+        """保留原文词条也不把插值变量名当成正文保留了英文。"""
+        terms = self._terms([{"src": "Autumn", "dst": "保留原文"}])
+        issues = self._issues("I saw Autumn.", "我看着 [Autumn] 的方向。", terms)
+        self.assertIn("术语未落实", {k for _, _lv, k, _ in issues})
+
     def test_symbol_only_term_dropped(self):
         """ "???" 这类符号词条没有可核对的译名，收了只会报无法处理的噪音。"""
         self.assertEqual(self._terms([{"src": "???", "dst": "保留原文"}]), [])

@@ -22,7 +22,7 @@ check_term_lock.py — 术语锁一致性检查（只读）。
 纯符号行）。strings 段（`old`/`new` 配对）与正文字幕一并检查。
 
 用法:
-  python check_term_lock.py <项目根目录或game目录> [--lock <锁文件>] [--lang schinese]
+  python check_term_lock.py <项目根目录、game目录或game/tl/<lang>> [--lock <锁文件>] [--lang schinese]
   python check_term_lock.py <项目> --strict      # MIXED 也算失败
 
 退出码: 0=无问题, 1=查出了问题, 2=路径错误/锁文件缺失
@@ -41,7 +41,7 @@ if _SHARED_DIR not in sys.path:
     sys.path.insert(0, _SHARED_DIR)
 
 from base_checker import PROJECT, BaseChecker, find_game_dir  # noqa: E402
-from lang_names import DEFAULT_LANG  # noqa: E402
+from lang_names import DEFAULT_LANG, TLDirError, resolve_tl_context  # noqa: E402
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -107,15 +107,34 @@ def _iter_units(paths):
                 pending = None
 
 
+def _lock_from_glossary(path):
+    """把扁平 glossary.json（{原词: 中文译名 或 "保留原文"}）转成术语锁结构。"""
+    with open(path, encoding="utf-8") as f:
+        raw = json.load(f) or {}
+    trans = {}
+    for src, dst in raw.items():
+        if not isinstance(dst, str) or not dst.strip():
+            continue
+        if dst.strip().lower() in ("keep", "keep original", "保留原文", "保留原样"):
+            continue
+        trans[src] = dst
+    return {"translate": trans, "keep": {}}
+
+
 def _load_lock(project, explicit):
     path = explicit or os.path.join(str(project), ".cache", "term_lock.json")
-    if not os.path.isfile(path):
-        return None, path
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f) or {}
-    data.setdefault("translate", {})
-    data.setdefault("keep", {})
-    return data, path
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f) or {}
+        data.setdefault("translate", {})
+        data.setdefault("keep", {})
+        return data, path
+    if not explicit:
+        # 未单独建 .cache/term_lock.json 时，直接复用根目录 glossary.json
+        gloss = os.path.join(str(project), "glossary.json")
+        if os.path.isfile(gloss):
+            return _lock_from_glossary(gloss), gloss
+    return None, path
 
 
 def _name_in_orig(name, orig):
@@ -130,26 +149,23 @@ def _name_in_orig(name, orig):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="术语锁一致性检查（只读）")
-    ap.add_argument("project", nargs="?", help="项目根目录或 game 目录")
-    ap.add_argument("--lock", help="术语锁 JSON 路径（默认 <项目>/.cache/term_lock.json）")
-    ap.add_argument("-l", "--lang", default=DEFAULT_LANG)
+    ap.add_argument("project", nargs="?", help="项目根目录、game 目录或 game/tl/<lang> 目录")
+    ap.add_argument("--lock", help="术语锁 JSON 路径（默认 <项目>/.cache/term_lock.json；无锁文件时回退根目录 glossary.json）")
+    ap.add_argument("-l", "--lang", default=None, help="目标语言码（不传时单语言目录自动识别）")
     ap.add_argument("--strict", action="store_true", help="MIXED 也算失败")
     args = ap.parse_args(argv)
 
-    game = find_game_dir(args.project or ".")
-    if not game:
-        print(f"找不到 game 目录：{args.project}")
-        return 2
-    project = game.parent
-    tl_dir = game / "tl" / args.lang
-    if not tl_dir.is_dir():
-        print(f"没有 tl 目录：{tl_dir}（先跑 i18n）")
+    try:
+        project, game, tl_dir, _lang = resolve_tl_context(args.project or ".", args.lang)
+    except TLDirError as exc:
+        print(f"路径/语言错误：{exc}")
         return 2
 
     lock, lock_path = _load_lock(project, args.lock)
     if lock is None:
-        print(f"缺少术语锁文件：{lock_path}")
+        print(f"缺少术语锁文件：{lock_path}（也没有根目录 glossary.json 可复用）")
         print('格式：{"translate": {"Bright": "觉醒者"}, "keep": {"Kitsune": ["九尾"]}}')
+        print('或根目录 glossary.json：{"Bright": "觉醒者", "Kitsune": "保留原文"}')
         return 2
 
     files = sorted(str(p) for p in tl_dir.rglob("*.rpy"))
@@ -168,7 +184,16 @@ def main(argv=None):
         fname = os.path.basename(path)
 
         for src, dst in lock["translate"].items():
-            if re.search(r"(?<![A-Za-z])" + re.escape(src) + r"(?![A-Za-z])", body):
+            leak_body = body
+            if dst and dst in leak_body and src:
+                # 紧跟定稿译名的原文括注（如「世界（Sekai）」「奈美酱（Nami-chan）」）
+                # 属合理对照写法，不计 LEAK；与 tl_check 的括注政策一致。
+                leak_body = re.sub(
+                    re.escape(dst) + r"[^（）()\n]{0,4}[（(][A-Za-z0-9\-'’\s.]+[）)]",
+                    dst,
+                    leak_body,
+                )
+            if re.search(r"(?<![A-Za-z])" + re.escape(src) + r"(?![A-Za-z])", leak_body):
                 leaks.append((path, lineno, kind, src, dst, body[:70]))
                 src_hit_files[src].add(fname)
             if dst and dst in body:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""check_term_lock.py 契约回归（9 用例）。
+"""check_term_lock.py 契约回归。
 
 只测确定性判据：LEAK（该汉化留英文）/ DRIFT（人名被译中文）/ 密文行跳过 /
 strings 段覆盖 / 子目录下钻 / 无锁文件报错 / 干净项目通过。不启动游戏。
@@ -61,6 +61,24 @@ class TermLockTest(unittest.TestCase):
 '''
         self.assertEqual(_run(_project(body)), 1)
 
+    def test_leak_gloss_parenthetical_after_dst_exempt(self):
+        """紧跟定稿译名的括注原文「觉醒者（Bright）」不算英文残留。"""
+        body = '''translate schinese a1:
+
+    # k "Bright is here."
+    k "觉醒者（Bright）来了。"
+'''
+        self.assertEqual(_run(_project(body)), 0)
+
+    def test_leak_unparenthesized_still_detected_even_with_dst(self):
+        """句子里虽有定稿译名，但未加括注的裸英文残留仍报 LEAK。"""
+        body = '''translate schinese a1:
+
+    # k "Bright and Bright."
+    k "觉醒者跟 Bright 说。"
+'''
+        self.assertEqual(_run(_project(body)), 1)
+
     def test_subdir_scanned(self):
         body = '''translate schinese a1:
 
@@ -112,6 +130,22 @@ class TermLockTest(unittest.TestCase):
     def test_missing_lock_returns_2(self):
         body = 'translate schinese a1:\n\n    # k "Hi."\n    k "嗨。"\n'
         self.assertEqual(_run(_project(body, lock=None)), 2)
+
+    def test_glossary_json_fallback_when_no_term_lock(self):
+        body = '''translate schinese a1:
+
+    # k "You are a Bright."
+    k "你是一名 Bright。"
+'''
+        d = Path(_project(body, lock=None))
+        (d / "glossary.json").write_text(
+            json.dumps({"Bright": "觉醒者", "Kitsune": "保留原文"}, ensure_ascii=False),
+            encoding="utf-8")
+        self.assertEqual(_run(str(d)), 1)
+        # 全部按 glossary 译名翻译后通过（保留原文项不报 LEAK）
+        (d / "game" / "tl" / "schinese" / "tl.rpy").write_text(
+            body.replace("你是一名 Bright。", "你是一名觉醒者。"), encoding="utf-8")
+        self.assertEqual(_run(str(d)), 0)
 
     def test_mixed_strict(self):
         body = '''translate schinese a1:

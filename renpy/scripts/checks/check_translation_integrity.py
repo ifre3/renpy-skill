@@ -8,7 +8,7 @@
 
 用法::
 
-    python check_translation_integrity.py <项目目录> [-l schinese] [-o report.txt]
+    python check_translation_integrity.py <项目目录或game/tl/<lang>> [-l schinese] [-o report.txt]
 """
 
 import argparse
@@ -21,14 +21,18 @@ _SHARED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sh
 if _SHARED_DIR not in sys.path:
     sys.path.insert(0, _SHARED_DIR)
 
-from rpy_syntax import iter_bracket_groups, iter_translation_pairs  # noqa: E402
+from rpy_syntax import (  # noqa: E402
+    is_optional_text_tag,
+    iter_bracket_groups,
+    iter_translation_pairs,
+)
 # 契约层在 shared/（跨组共享，故按相对路径加入 sys.path）
 _SHARED_CONTRACT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                    "../shared")
 if _SHARED_CONTRACT_DIR not in sys.path:
     sys.path.insert(0, _SHARED_CONTRACT_DIR)
 
-from lang_names import DEFAULT_LANG  # noqa: E402
+from lang_names import DEFAULT_LANG, TLDirError, resolve_tl_context  # noqa: E402
 from base_checker import PROJECT, BaseChecker  # noqa: E402
 
 
@@ -293,8 +297,16 @@ def check_pair(old_text, new_text, line_no, rel_path, context_type="dialogue"):
             )
 
     # 4. 标签既比较完整 token（含颜色/字号参数），也检查嵌套结构。
+    #    节奏标签（{w}/{nw}/{p}/{clear}）与斜体标签（{i}）允许舍弃或增减，不计差集；
+    #    下方 TAG_MISMATCH 仍检查闭合与嵌套语法，{s}/{color}/{a} 等照旧严格守恒。
     old_tags = _tag_counter(old_text)
     new_tags = _tag_counter(new_text)
+    for tag in list(old_tags):
+        if is_optional_text_tag(tag):
+            del old_tags[tag]
+    for tag in list(new_tags):
+        if is_optional_text_tag(tag):
+            del new_tags[tag]
     for tag, count in (old_tags - new_tags).items():
         add("LOST_TAG", "ERROR", f"标签丢失: 原文有 {count} 处 {tag}，译文不足")
     for tag, count in (new_tags - old_tags).items():
@@ -382,14 +394,15 @@ def check_file(fpath, rel_path):
     return errors
 
 
-def _resolve_tl_dir(project, language):
-    if os.path.isdir(os.path.join(project, "game", "tl", language)):
-        return os.path.join(project, "game", "tl", language)
-    if os.path.isdir(os.path.join(project, "tl", language)):
-        return os.path.join(project, "tl", language)
-    if os.path.isdir(project) and os.path.basename(project).casefold() == language.casefold():
-        return project
-    return None
+def _resolve_tl_dir(project, language=None):
+    try:
+        _root, _game, tl_dir, _lang = resolve_tl_context(project, language)
+        return str(tl_dir)
+    except TLDirError:
+        # 兼容非标准目录布局（例如直接指向散装翻译目录）
+        if os.path.isdir(project) and os.path.basename(project).casefold() == str(language or "").casefold():
+            return project
+        return None
 
 
 def _collect_rpy_files(tl_dir):
@@ -407,16 +420,20 @@ def main():
         description="检查 Ren'Py 翻译文件中的完整性错误",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("project", help="游戏目录（含 game/ 子目录）或 tl/ 目录")
-    parser.add_argument("-l", "--language", default=DEFAULT_LANG, help="翻译语言代码")
+    parser.add_argument("project", help="游戏目录（含 game/ 子目录）或 game/tl/<lang> 目录")
+    parser.add_argument("-l", "--language", default=None, help="翻译语言代码（不传时单语言目录自动识别）")
     parser.add_argument("-o", "--output", help="输出报告文件路径")
     args = parser.parse_args()
 
     project = os.path.abspath(args.project)
-    tl_dir = _resolve_tl_dir(project, args.language)
-    if tl_dir is None:
-        print(red(f"翻译目录不存在: {project}/game/tl/{args.language}"))
-        return 1
+    try:
+        _root, _game, tl_path, _lang = resolve_tl_context(project, args.language)
+        tl_dir = str(tl_path)
+    except TLDirError:
+        tl_dir = _resolve_tl_dir(project, args.language)
+        if tl_dir is None:
+            print(red(f"找不到翻译目录: {project}（可传游戏根目录或 game/tl/<语言> 目录；多语言项目用 -l 指定语言）"))
+            return 2
 
     rpy_files = _collect_rpy_files(tl_dir)
     print(f"扫描翻译目录: {tl_dir}")

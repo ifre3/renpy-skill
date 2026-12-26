@@ -7,7 +7,7 @@ test_renpy_tools.py — Ren'Py 翻译工具集单元测试
   - check_untranslated: has_real_text / is_renpy_tag_line / strip_renpy_tags / scan_file
   - check_translation_integrity: check_pair (变量/标签/转义符检查)
   - unify_name_translations: parse_blocks / _replace_name_in_dialogue
-  - autotranslate: protect_rpy_tags / restore_rpy_tags / make_batches / parse_response
+  - autotranslate: protect_rpy_tags / restore_rpy_tags / make_batches / parse_plain_response
   - rpy_syntax / tl_check / backup: 公共解析层、插值标志、原子写与 .bak
   - renpy-tools-cli: 参数透传、all 批次覆盖范围与 tl_dir 换算
 
@@ -342,9 +342,10 @@ class TestCheckPair(unittest.TestCase):
 
 class TestProtectRestoreTags(unittest.TestCase):
     def test_protect_curly(self):
+        # {...} 格式标签原样发给模型，不拆占位
         protected, pmap = autotranslate.protect_rpy_tags("{b}text{/b}")
-        self.assertEqual(protected, "{{P1}}text{{P2}}")
-        self.assertEqual(pmap, {"P1": "{b}", "P2": "{/b}"})
+        self.assertEqual(protected, "{b}text{/b}")
+        self.assertEqual(pmap, {})
 
     def test_protect_square(self):
         protected, pmap = autotranslate.protect_rpy_tags("[name]")
@@ -358,10 +359,10 @@ class TestProtectRestoreTags(unittest.TestCase):
         self.assertEqual(pmap, {"P1": "[c_mc_name!t]"})
 
     def test_protect_dedup(self):
-        """相同标签字符串映射到同一编号"""
-        protected, pmap = autotranslate.protect_rpy_tags("{i}a{/i} {i}b{/i}")
-        self.assertEqual(protected, "{{P1}}a{{P2}} {{P1}}b{{P2}}")
-        self.assertEqual(len(pmap), 2)
+        """相同变量映射到同一编号，标签参数里的转义不拆走"""
+        protected, pmap = autotranslate.protect_rpy_tags("[x] {i}a{/i} [x] {font=C:\\a.ttf}")
+        self.assertEqual(protected, "{{P1}} {i}a{/i} {{P1}} {font=C:\\a.ttf}")
+        self.assertEqual(pmap, {"P1": "[x]"})
 
     def test_restore_curly(self):
         pmap = {"P1": "{b}", "P2": "{/b}"}
@@ -423,46 +424,6 @@ class TestMakeBatches(unittest.TestCase):
         self.assertEqual(len(batches), 1)
 
 
-class TestParseResponse(unittest.TestCase):
-    def test_json_array(self):
-        resp = '[{"id": 0, "text": "你好"}, {"id": 1, "text": "世界"}]'
-        batch = [{"orig": "hello"}, {"orig": "world"}]
-        results = autotranslate.parse_response(resp, batch)
-        self.assertEqual(len(results), 2)
-        self.assertEqual(results[0][1], "你好")
-        self.assertEqual(results[1][1], "世界")
-
-    def test_markdown_wrapped(self):
-        resp = '```json\n[{"id": 0, "text": "嗨"}]\n```'
-        batch = [{"orig": "hi"}]
-        results = autotranslate.parse_response(resp, batch)
-        self.assertEqual(results[0][1], "嗨")
-
-    def test_json_embedded_in_text(self):
-        resp = 'Here are translations: [{"id": 0, "text": "你好"}] done.'
-        batch = [{"orig": "hello"}]
-        results = autotranslate.parse_response(resp, batch)
-        self.assertEqual(results[0][1], "你好")
-
-    def test_parse_failure(self):
-        resp = "Sorry, I cannot translate this."
-        batch = [{"orig": "hello"}]
-        results = autotranslate.parse_response(resp, batch)
-        self.assertEqual(len(results), 1)
-        self.assertIsNone(results[0][1])
-
-    def test_string_id_is_accepted(self):
-        resp = '[{"id": "0", "text": "你好"}]'
-        batch = [{"orig": "hello"}]
-        results = autotranslate.parse_response(resp, batch)
-        self.assertEqual(results[0][1], "你好")
-
-    def test_missing_id(self):
-        resp = '[{"id": 0, "text": "你好"}]'
-        batch = [{"orig": "hello"}, {"orig": "world"}]
-        results = autotranslate.parse_response(resp, batch)
-        self.assertEqual(results[0][1], "你好")
-        self.assertIsNone(results[1][1])
 
 
 class TestValidateTranslation(unittest.TestCase):
@@ -488,6 +449,15 @@ class TestValidateTranslation(unittest.TestCase):
         issues = autotranslate.validate_translation("Hi [name]", "嗨")
         self.assertEqual(len(issues), 1)
         self.assertIn("丢失变量", issues[0])
+
+    def test_source_unclosed_tag_mirrored_not_flagged(self):
+        # 游戏原文本身就缺闭标签（AfterDark 实测），译文如实保留不应判 warn
+        orig = "{size=160}{cps=10}What is your name?"
+        trans = "{size=160}{cps=10}你叫什么名字？"
+        self.assertEqual(autotranslate.validate_translation(orig, trans), [])
+        # 译文自己弄坏结构仍要报
+        bad = autotranslate.validate_translation("{b}Hi{/b}", "{b}嗨")
+        self.assertTrue(any("标签结构错误" in i for i in bad))
 
 
 class TestReuseCacheEntry(unittest.TestCase):
@@ -516,14 +486,13 @@ class TestReuseCacheEntry(unittest.TestCase):
 
 
 class TestTranslateBatchHelper(unittest.TestCase):
-    """_translate_batch：串行 / --workers 并发共用的单批函数。"""
+    """_translate_batch：串行 / --workers 并发共用的单批函数（唯一纯文本协议）。"""
 
     def test_success_returns_entries_without_touching_cache(self):
         batch = [{"file": "a.rpy", "line": 3, "type": "tb", "orig": "Hello [name]"}]
-        cfg = {"max_retries": 0, "verify_retries": 0}
+        cfg = {"max_retries": 0, "temperature": 0.2, "request_timeout": 5}
         with mock.patch.object(
-            autotranslate, "call_api",
-            return_value=json.dumps([{"id": 0, "text": "你好 [name]"}]),
+            autotranslate, "call_api", return_value="你好 {{P1}}",
         ):
             res = autotranslate._translate_batch(cfg, "sys", batch, [], 1, 1)
         self.assertEqual(res["success"], 1)
@@ -543,6 +512,317 @@ class TestTranslateBatchHelper(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 0)
         self.assertIn(b"--workers", r.stdout)
+        self.assertIn(b"--retry", r.stdout)
+        for gone in (b"--output-format", b"--verify-retries", b"--prompt-profile",
+                     b"--include-speaker", b"--retry-failed", b"--retry-warn", b"--fresh"):
+            self.assertNotIn(gone, r.stdout)
+
+    def test_temperature_override_and_plain_defaults(self):
+        args = autotranslate.argparse.Namespace(temperature=0.5)
+        cfg = autotranslate.load_config(args)
+        self.assertEqual(cfg["temperature"], 0.5)
+        default_cfg = autotranslate.load_config(None)
+        self.assertEqual(default_cfg["temperature"], 0.2)
+        for gone in ("output_format", "verify_retries", "prompt_profile", "include_speaker"):
+            self.assertNotIn(gone, default_cfg)
+
+    def test_term_review_notes_and_non_blocking(self):
+        gloss = {"Tomori": "灯里", "Kodoku": "孤独", "Li": "莉", "X": "保留原文"}
+        notes = autotranslate.term_review_notes("Tomori saw the Link.", "灯里在附近", gloss)
+        self.assertEqual(notes, [])  # Li 不匹配 Link，Tomori 已落实
+        notes2 = autotranslate.term_review_notes("Kodoku met Tomori", "他来了", gloss)
+        self.assertEqual(len(notes2), 2)
+        self.assertTrue(any("Kodoku" in n for n in notes2))
+        self.assertTrue(any("Tomori" in n for n in notes2))
+
+        # 代词省略不阻断：status 仍 done，summary 带 [术语复核]
+        batch = [{"file": "a.rpy", "line": 1, "type": "cd", "orig": "Tomori is here"}]
+        cfg = {"max_retries": 0, "temperature": 0.2}
+        with mock.patch.object(autotranslate, "call_api", return_value="她在这儿"):
+            res = autotranslate._translate_batch(cfg, "sys", batch, gloss, 1, 1)
+        self.assertEqual(res["warned"], 0)
+        self.assertEqual(res["success"], 1)
+        self.assertEqual(res["entries"][0]["status"], "done")
+        self.assertTrue(any("[术语复核]" in s for s in res["summary"]))
+
+
+class TestPlainTextPipeline(unittest.TestCase):
+    """纯文本管线：模型只写译文行，脚本管术语提示、行对齐与变量/标签还原。"""
+
+    def _cfg(self, **kw):
+        base = {"max_retries": 0, "temperature": 0.2, "request_timeout": 5, "batch_chars": 500}
+        base.update(kw)
+        return base
+
+    def test_plain_is_default_and_restores_tags(self):
+        batch = [{"file": "a.rpy", "line": 1, "type": "tb", "orig": "It was {b}good{/b} for [name]"}]
+        captured = {}
+
+        def fake_api(_cfg, sys_p, user_c):
+            captured["sys"] = sys_p
+            captured["user"] = user_c
+            return "这对 {{P1}} 来说{b}很好{/b}"
+
+        with mock.patch.object(autotranslate, "call_api", side_effect=fake_api):
+            res = autotranslate._translate_batch(self._cfg(), "SYS", batch, {}, 1, 1)
+        self.assertNotIn('"id"', captured["user"])
+        self.assertIn("{b}good{/b}", captured["user"])  # {...} 标签原样进正文
+        self.assertIn("{{P1}}", captured["user"])  # [name] 变量换占位
+        self.assertNotIn("[name]", captured["user"])
+        self.assertEqual(captured["sys"], "SYS")
+        self.assertEqual(res["success"], 1)
+        self.assertEqual(res["entries"][0]["trans"], "这对 [name] 来说{b}很好{/b}")
+        self.assertEqual(res["entries"][0]["status"], "done")
+
+    def test_term_hint_only_when_matched_and_no_source_rewrite(self):
+        gloss = {"Tomori": "灯里", "Kosei": "幸成", "Alice": "保留原文"}
+        seen = []
+
+        def fake_api(_cfg, sys_p, user_c):
+            seen.append((sys_p, user_c))
+            return "\n".join("译文" for _ in user_c.splitlines())
+
+        b1 = [{"file": "a.rpy", "line": 1, "type": "tb", "orig": "Tomori met Alice"}]
+        b2 = [{"file": "a.rpy", "line": 2, "type": "tb", "orig": "Nobody here"}]
+        b3 = [{"file": "a.rpy", "line": 3, "type": "tb", "orig": "Kosei smiled"}]
+        with mock.patch.object(autotranslate, "call_api", side_effect=fake_api):
+            autotranslate._translate_batch(self._cfg(), "BASE_SYS", b1, gloss, 1, 3)
+            autotranslate._translate_batch(self._cfg(), "BASE_SYS", b2, gloss, 2, 3)
+            autotranslate._translate_batch(self._cfg(), "BASE_SYS", b3, gloss, 3, 3)
+
+        sys1, user1 = seen[0]
+        self.assertIn("Tomori", user1)
+        self.assertNotIn("灯里", user1)  # 绝不把中文硬替换进源文
+        self.assertIn("Tomori → 灯里", sys1)
+        self.assertIn("Alice", sys1)
+        self.assertIn("保留原文", sys1)
+        self.assertNotIn("Kosei", sys1)  # 本批没出现的词不提示
+
+        sys2, _ = seen[1]
+        self.assertEqual(sys2, "BASE_SYS")  # 本批零命中：一字不加
+
+        sys3, _ = seen[2]
+        self.assertIn("Kosei → 幸成", sys3)
+        self.assertNotIn("Tomori", sys3)
+
+    def test_escaped_quote_turned_curly_quote_not_warned(self):
+        orig = r'I asked "Really?" and she said \"fashionable\"'
+        trans = '我问“真的吗？”她说“时尚”'
+        self.assertEqual(autotranslate.validate_translation(orig, trans), [])
+        # 真标签丢失仍照常报，不被弯引号豁免掩盖
+        bad = autotranslate.validate_translation(r'{b}Say \"hi\"{/b}', '说“嗨”')
+        self.assertTrue(any("{b}" in i for i in bad))
+
+    def test_optional_and_pacing_tags_relaxed_but_strikethrough_strict(self):
+        # 节奏标签与斜体标签舍弃或增减不判 warn（{s} 保留）
+        orig = r"{i}Wait{/i}{w=0.5} here, [name]{s}God{/s}"
+        self.assertEqual(
+            autotranslate.validate_translation(orig, r"等等，[name]{s}神{/s}"),
+            [],
+        )
+        # {s} 删除线承载“划掉重说”语义，丢失仍报；{b} 粗体也仍严格
+        issues = autotranslate.validate_translation(orig, r"{i}等等{/i}[name]")
+        self.assertTrue(any("s}" in i for i in issues), issues)
+        self.assertTrue(
+            autotranslate.validate_translation(r"{b}Hi{/b}", "嗨")
+        )
+        # 译文自身未闭合/交叉嵌套仍被结构检查抓到
+        bad = autotranslate.validate_translation("hi", r"{i}嗨{/b}")
+        self.assertTrue(any("标签结构错误" in i for i in bad), bad)
+
+    def test_integrity_and_tlcheck_align_on_optional_tags_and_source_kana(self):
+        # integrity：丢掉完整 {i} 与 {w} 不再算 LOST_TAG；{s} 丢失照旧报错
+        self.assertEqual(integrity.check_pair("{i}Hi{/i}{w}", "嗨", 1, "a.rpy"), [])
+        # 原文无 {i}、译文多加 {i}（旧_tags 为空时也不能漏删 new_tags）同样豁免
+        self.assertEqual(integrity.check_pair("She said balls.", "她{i}说{/i}球了", 1, "a.rpy"), [])
+        types = [
+            e["type"]
+            for e in integrity.check_pair("{s}God{/s}", "上帝", 1, "a.rpy")
+        ]
+        self.assertIn("LOST_TAG", types)
+
+        # tlcheck：次要标签新旧不一致豁免；原文自带的 あいつ 不算假名残片；新冒出的假名仍报
+        def tl_types(old, new):
+            issues = []
+            tl_check.compare(old, new, "t:1", issues)
+            return [typ for _, _, typ, _ in issues]
+
+        self.assertEqual(
+            tl_types("Like {i}this{/i}{w=0.5}, right?", "比如这样，对吧？"), []
+        )
+        self.assertIn("{}标签新旧不一致", tl_types("for {s}God{/s}", "为了上帝"))
+        font_old = "Hey, {font=fonts/mikachan.otf}あいつ{/font}."
+        font_new = "嘿，{font=fonts/mikachan.otf}あいつ{/font}。"
+        self.assertNotIn("残留日文假名", tl_types(font_old, font_new))
+        self.assertIn("残留日文假名", tl_types("No way.", "不会吧，そりゃ。"))
+
+    def test_bracket_placeholder_variants_restored(self):
+        pmap = {"P1": "[c_mc_name]", "P2": r"\n"}
+        norm = autotranslate.normalize_placeholders(
+            r"嗨 [P1]，\n下一行[2] 外加幻觉[P9] 与正文序号[9]", pmap
+        )
+        restored = autotranslate.restore_rpy_tags(norm, pmap)
+        self.assertIn("[c_mc_name]", restored)
+        self.assertIn(r"\n", restored)
+        self.assertNotIn("P9", restored)
+        self.assertIn("[9]", restored)
+        clean_line = restored.replace(" 外加幻觉 与正文序号[9]", "")
+        self.assertEqual(
+            autotranslate.validate_translation(r"嗨 [c_mc_name]，\n下一行\n", clean_line),
+            [],
+        )
+
+    def test_unknown_placeholder_stripped_even_when_map_empty(self):
+        norm = autotranslate.normalize_placeholders("你好 {{P1}} 世界 {p9}", {})
+        self.assertNotIn("P1", norm)
+        self.assertNotIn("P9", norm)
+        # pmap 有的占位照常保留并规范成双花括号
+        norm2 = autotranslate.normalize_placeholders("{p1}来了 {{P2}}", {"P1": "[name]"})
+        self.assertEqual(norm2, "{{P1}}来了 ")
+
+    def test_ellipsis_normalized_when_cjk(self):
+        batch = [{"file": "a.rpy", "line": 1, "type": "tb", "orig": "Wait... what?"}]
+        with mock.patch.object(autotranslate, "call_api", return_value="等等... 什么？"):
+            res = autotranslate._translate_batch(self._cfg(), "SYS", batch, {}, 1, 1)
+        self.assertEqual(res["entries"][0]["trans"], "等等…… 什么？")
+        self.assertEqual(res["entries"][0]["status"], "done")
+
+    def test_collect_retranslate_includes_nonempty_and_finds_targets(self):
+        with tempfile.TemporaryDirectory() as d:
+            rpy = os.path.join(d, "ch1.rpy")
+            with open(rpy, "w", encoding="utf-8") as f:
+                f.write(
+                    'translate schinese start_1:\n\n'
+                    '    # c_saki "Give it back, Yokubo!"\n'
+                    '    c_saki "还给我，Yokubo！"\n\n'
+                    'translate schinese strings:\n\n'
+                    '    old "Brightness"\n'
+                    '    new "亮度"\n'
+                )
+            items = autotranslate.collect_retranslate(d)
+            self.assertEqual(len(items), 2)
+            self.assertEqual(items[0]["type"], "cd")
+            self.assertEqual(items[0]["char"], "c_saki")
+            self.assertEqual(items[1]["type"], "on")
+            with open(rpy, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+            for e in items:
+                target, _lit = autotranslate.find_target_line(lines, e, allow_nonempty=True)
+                self.assertGreaterEqual(target, 0)
+                self.assertEqual(
+                    autotranslate.find_target_line(lines, e, allow_nonempty=False)[0], -1)
+
+    def test_call_api_sends_reasoning_effort_none(self):
+        import io
+        fake_resp = io.BytesIO(json.dumps(
+            {"choices": [{"message": {"content": "好"}}]}).encode("utf-8"))
+        fake_resp.__enter__ = lambda s: s
+        fake_resp.__exit__ = mock.Mock(return_value=False)
+        seen_bodies = []
+
+        def fake_urlopen(req, timeout=120):
+            seen_bodies.append(json.loads(req.data.decode("utf-8")))
+            return fake_resp
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            out = autotranslate.call_api(
+                {"api_url": "http://127.0.0.1:1234/v1/chat/completions",
+                 "model": "m", "temperature": 0.2, "reasoning_effort": "none"},
+                "sys", "hi")
+        self.assertEqual(out, "好")
+        self.assertEqual(seen_bodies[0].get("reasoning_effort"), "none")
+
+    def test_line_mismatch_bisects_without_shift(self):
+        batch = [
+            {"file": "a.rpy", "line": i + 1, "type": "tb", "orig": s}
+            for i, s in enumerate(["One", "Two", "Three", "Four"])
+        ]
+        mapping = {"One": "一", "Two": "二", "Three": "三", "Four": "四"}
+
+        def fake_api(_cfg, _sys, user_c):
+            lines = user_c.splitlines()
+            if len(lines) == 4:
+                return "一\n二"  # 整批合并成 2 行，触发二分
+            return "\n".join(mapping[x] for x in lines)
+
+        with mock.patch.object(autotranslate, "call_api", side_effect=fake_api):
+            res = autotranslate._translate_batch(self._cfg(), "SYS", batch, {}, 1, 1)
+        self.assertEqual(res["success"], 4)
+        self.assertEqual(res["failed"], 0)
+        self.assertEqual([e["trans"] for e in res["entries"]], ["一", "二", "三", "四"])
+
+    def test_code_block_numbering_and_loose_placeholders(self):
+        batch = [
+            {"file": "a.rpy", "line": 1, "type": "tb", "orig": "{i}A{/i} [name]"},
+            {"file": "a.rpy", "line": 2, "type": "tb", "orig": "B"},
+        ]
+        raw = "```text\n1. {i}你好{/i}{P1}\n2、再见\n```"
+        with mock.patch.object(autotranslate, "call_api", return_value=raw):
+            res = autotranslate._translate_batch(self._cfg(), "SYS", batch, {}, 1, 1)
+        self.assertEqual(res["success"], 2)
+        self.assertEqual([e["trans"] for e in res["entries"]], ["{i}你好{/i}[name]", "再见"])
+
+    def test_network_error_no_bisect_and_retry_warn_keeps_old_cache(self):
+        # 1) 网络异常不二分放大请求
+        batch = [
+            {"file": "a.rpy", "line": i, "type": "tb", "orig": f"Line {i}"}
+            for i in range(4)
+        ]
+        with mock.patch.object(
+            autotranslate, "call_api",
+            side_effect=autotranslate.ApiNetworkError("down"),
+        ) as api, mock.patch.object(autotranslate.time, "sleep"):
+            res = autotranslate._translate_batch(
+                self._cfg(max_retries=2), "SYS", batch, {}, 1, 1
+            )
+        self.assertEqual(api.call_count, 3)  # max_retries + 1，不二分翻倍
+        self.assertEqual(res["failed"], 4)
+
+        # 2) --retry warn：warn 已回填进 .rpy（new 非空）也能重翻；网络失败不覆盖旧 warn 译文
+        with tempfile.TemporaryDirectory() as tmp:
+            rpy = os.path.join(tmp, "test.rpy")
+            with open(rpy, "w", encoding="utf-8") as f:
+                f.write(
+                    "translate schinese t_abc001:\n"
+                    '    # e "Hello [name]"\n'
+                    '    e "旧译文" with dissolve\n'
+                )
+            target = {"file": "test.rpy", "line": 2, "type": "cd", "char": "e", "orig": "Hello [name]"}
+            warn_entry = {
+                **target, "trans": "{b}旧的警告译文", "status": "warn",
+            }
+            cache = {"tl_dir": os.path.abspath(tmp), "entries": [warn_entry]}
+            autotranslate.save_cache(tmp, cache)
+
+            def _make_args(retry_mode):
+                return autotranslate.argparse.Namespace(
+                    tl_dir=tmp, api_url="http://127.0.0.1:1/v1/chat/completions",
+                    api_key=None, model="m", max_chars=None,
+                    skip_same=False, retry=retry_mode, temperature=None,
+                    glossary=None, source_language=None, target_language=None,
+                    workers=1,
+                )
+
+            with mock.patch.object(
+                autotranslate, "call_api",
+                side_effect=autotranslate.ApiNetworkError("down"),
+            ), mock.patch.object(autotranslate.time, "sleep"):
+                autotranslate.cmd_translate(_make_args("warn"))
+
+            after = autotranslate.load_cache(tmp)["entries"]
+            same_key = [e for e in after if autotranslate.entry_key(e) == autotranslate.entry_key(target)]
+            self.assertEqual(len(same_key), 1)  # 无重复 key
+            self.assertEqual(same_key[0]["status"], "warn")
+            self.assertEqual(same_key[0]["trans"], "{b}旧的警告译文")
+
+            # 3) --retry all 清缓存后重跑；网络失败也保留原 warn（不被空译文覆盖）
+            with mock.patch.object(
+                autotranslate, "call_api",
+                side_effect=autotranslate.ApiNetworkError("down"),
+            ), mock.patch.object(autotranslate.time, "sleep"):
+                autotranslate.cmd_translate(_make_args("all"))
+            after_all = autotranslate.load_cache(tmp)["entries"]
+            self.assertTrue(all(e["status"] != "done" for e in after_all))
 
 
 class TestEscapeForRpy(unittest.TestCase):
@@ -911,7 +1191,8 @@ class TestProtectionAndJsonApply(unittest.TestCase):
         original = "{a=[url]}documentation{/a}"
         self.assertEqual(integrity.check_pair(original, original, 1, "x.rpy"), [])
         protected, mapping = autotranslate.protect_rpy_tags(original)
-        self.assertNotIn("[url]", protected)
+        # {...} 标签连同内部参数原样保留，不拆出 [url]
+        self.assertEqual(protected, original)
         self.assertEqual(autotranslate.restore_rpy_tags(protected, mapping), original)
 
     def _write_fixture(self, tmp, target='    e "" with dissolve'):
@@ -1930,89 +2211,6 @@ class TestAutotranslateNewlineRule(unittest.TestCase):
         self.assertFalse(any("真实换行" in i for i in issues))
 
 
-class TestVerifyRetryLoop(unittest.TestCase):
-    """校验失败 → 反馈重译闭环（--verify-retries）。
-
-    回归背景（2026-11-07）：校验器能算准「丢了哪个标签」，但旧流程只把它
-    记成 warn 就停手，等于把确定性信号白扔掉。这里锁定三件事：反馈用占位
-    词语言、合格即停、预算耗尽或网络失败都不会比不重译更糟。
-    """
-
-    ENTRY = {"file": "a.rpy", "line": 10, "type": "tb", "orig": "{b}stop{/b}"}
-    PMAP = {"P1": "{b}", "P2": "{/b}"}
-    PROT = "{{P1}}stop{{P2}}"
-
-    def _cfg(self, retries):
-        cfg = dict(autotranslate.DEFAULT_CONFIG)
-        cfg["verify_retries"] = retries
-        cfg["max_retries"] = 0
-        return cfg
-
-    def _run(self, cfg, raw, replies=None, error=None):
-        kwargs = {"side_effect": error} if error else {"side_effect": replies}
-        with mock.patch.object(autotranslate, "call_api", **kwargs) as api:
-            result = autotranslate.repair_entry(
-                cfg, "sys", self.ENTRY, self.PROT, self.PMAP, raw, ["初始问题"]
-            )
-        return result, api
-
-    def test_feedback_speaks_placeholder_language(self):
-        """反馈里的问题必须写成模型看到的 {{P2}}，不能出现 {{{{P2}}}}。"""
-        issues = autotranslate.validate_translation(self.PROT, "{{P1}}stop")
-        text = autotranslate.build_repair_feedback(self.PROT, "{{P1}}stop", issues)
-        self.assertIn("{{P2}}", text)
-        self.assertNotIn("{{{{P2}}}}", text)
-        self.assertIn("上一版输出：{{P1}}stop", text)
-
-    def test_first_attempt_fixes_and_stops(self):
-        cfg = self._cfg(3)
-        (raw, restored, issues, attempts), api = self._run(
-            cfg, "{{P1}}停", replies=['[{"id":0,"text":"{{P1}}停{{P2}}"}]']
-        )
-        self.assertEqual(issues, [])
-        self.assertEqual(restored, "{b}停{/b}")
-        self.assertEqual(attempts, 1)
-        self.assertEqual(api.call_count, 1)
-
-    def test_budget_exhausted_leaves_warn(self):
-        cfg = self._cfg(2)
-        (raw, restored, issues, attempts), api = self._run(
-            cfg,
-            "{{P1}}停",
-            replies=['[{"id":0,"text":"停"}]', '[{"id":0,"text":"停{{P1}}"}]'],
-        )
-        self.assertTrue(issues)
-        self.assertEqual(attempts, 2)
-        self.assertEqual(api.call_count, 2)
-
-    def test_network_error_keeps_previous_version(self):
-        """网络彻底失败：保留上一版并如实带出问题，不比不重译更糟。"""
-        cfg = self._cfg(2)
-        (_raw, restored, issues, attempts), api = self._run(
-            cfg, "{{P1}}停", error=RuntimeError("net down")
-        )
-        self.assertEqual(restored, "{b}停")
-        self.assertEqual(issues, ["初始问题"])
-        self.assertEqual(attempts, 1)
-
-    def test_empty_translation_does_not_consume_budget(self):
-        """空译文属于解析失败，不在这里重译。"""
-        cfg = self._cfg(3)
-        (_raw, _restored, issues, attempts), api = self._run(cfg, None)
-        self.assertEqual(attempts, 0)
-        self.assertEqual(issues, ["初始问题"])
-        api.assert_not_called()
-
-    def test_config_default_and_override(self):
-        self.assertEqual(autotranslate.DEFAULT_CONFIG["verify_retries"], 1)
-
-        class _Args:
-            verify_retries = 3
-
-        self.assertEqual(autotranslate.load_config(_Args())["verify_retries"], 3)
-        self.assertEqual(autotranslate.load_config(None)["verify_retries"], 1)
-
-
 class TestZhVariantSteps(unittest.TestCase):
     """中文变体两步（zh-discover / zh-apply）。
 
@@ -2273,6 +2471,119 @@ translate schinese say_b:
 # ============================================================================
 # 入口
 # ============================================================================
+
+class TestJsonApplyMinimal(unittest.TestCase):
+    def _write_fixture(self, tmp, target='    e "" with dissolve'):
+        path = os.path.join(tmp, "test.rpy")
+        with open(path, "w", encoding="utf-8") as stream:
+            stream.write('    # e "Hello [name!t]"\n' + target + "\n")
+        return path
+
+    def test_json_apply_minimal_three_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write_fixture(tmp)
+            jp = os.path.join(tmp, "in.json")
+            with open(jp, "w", encoding="utf-8") as f:
+                json.dump([{"file": "test.rpy", "orig": "Hello [name!t]", "trans": "你好 [name!t]"}], f, ensure_ascii=False)
+            self.assertEqual(autotranslate._apply_from_json(tmp, jp), 0)
+            with open(os.path.join(tmp, "test.rpy"), encoding="utf-8") as f:
+                self.assertIn('e "你好 [name!t]" with dissolve', f.read())
+
+    def test_json_apply_strings_on_block_without_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "strings.rpy"), "w", encoding="utf-8") as f:
+                f.write('translate schinese strings:\n    old "Start Game"\n    new ""\n')
+            jp = os.path.join(tmp, "in.json")
+            with open(jp, "w", encoding="utf-8") as f:
+                json.dump([{"file": "strings.rpy", "orig": "Start Game", "trans": "开始游戏"}], f, ensure_ascii=False)
+            self.assertEqual(autotranslate._apply_from_json(tmp, jp), 0)
+            with open(os.path.join(tmp, "strings.rpy"), encoding="utf-8") as f:
+                self.assertIn('new "开始游戏"', f.read())
+
+    def test_json_apply_wrong_line_falls_back_to_orig(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write_fixture(tmp)
+            jp = os.path.join(tmp, "in.json")
+            # line=2 是译文行号（常见误传），999 是完全偏掉的行号
+            for bad_line in (2, 999):
+                self._write_fixture(tmp, '    e "Wrong" with dissolve')
+                with open(jp, "w", encoding="utf-8") as f:
+                    json.dump([{"file": "test.rpy", "line": bad_line, "type": "cd", "orig": "Hello [name!t]", "trans": "你好 [name!t]"}], f, ensure_ascii=False)
+                self.assertEqual(autotranslate._apply_from_json(tmp, jp, overwrite=True), 0)
+                with open(os.path.join(tmp, "test.rpy"), encoding="utf-8") as f:
+                    self.assertIn('e "你好 [name!t]" with dissolve', f.read())
+
+    def test_json_apply_ambiguous_orig_refuses_and_lists_candidates(self):
+        import contextlib, io
+        with tempfile.TemporaryDirectory() as tmp:
+            content = '    # "Hi"\n    ""\n\n    # "Hi"\n    ""\n'
+            with open(os.path.join(tmp, "a.rpy"), "w", encoding="utf-8") as f:
+                f.write(content)
+            jp = os.path.join(tmp, "in.json")
+            with open(jp, "w", encoding="utf-8") as f:
+                json.dump([{"file": "a.rpy", "orig": "Hi", "trans": "嗨"}], f, ensure_ascii=False)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = autotranslate._apply_from_json(tmp, jp)
+            self.assertEqual(rc, 1)
+            out = buf.getvalue()
+            self.assertIn("候选行号", out)
+            self.assertIn("line", out)
+            with open(os.path.join(tmp, "a.rpy"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), content)  # 未乱写任何一处
+
+            # 补精确 line 后只写指定那一处（第 4 行是第二处注释）
+            with open(jp, "w", encoding="utf-8") as f:
+                json.dump([{"file": "a.rpy", "line": 4, "orig": "Hi", "trans": "嗨"}], f, ensure_ascii=False)
+            self.assertEqual(autotranslate._apply_from_json(tmp, jp), 0)
+            with open(os.path.join(tmp, "a.rpy"), encoding="utf-8") as f:
+                self.assertEqual(f.read(), '    # "Hi"\n    ""\n\n    # "Hi"\n    "嗨"\n')
+
+    def test_json_apply_outer_quotes_unknown_type_and_single_dict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._write_fixture(tmp)
+            jp = os.path.join(tmp, "in.json")
+            # 单条 dict 非数组；type 写成 "dialogue"；trans 多包一对英文引号
+            with open(jp, "w", encoding="utf-8") as f:
+                json.dump({"file": "test.rpy", "type": "dialogue", "orig": "Hello [name!t]", "trans": '"你好 [name!t]"'}, f, ensure_ascii=False)
+            self.assertEqual(autotranslate._apply_from_json(tmp, jp), 0)
+            with open(os.path.join(tmp, "test.rpy"), encoding="utf-8") as f:
+                self.assertIn('e "你好 [name!t]" with dissolve', f.read())
+
+    def test_json_apply_empty_json_prints_example_hint(self):
+        import contextlib, io
+        with tempfile.TemporaryDirectory() as tmp:
+            jp = os.path.join(tmp, "in.json")
+            with open(jp, "w", encoding="utf-8") as f:
+                json.dump([], f)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = autotranslate._apply_from_json(tmp, jp)
+            self.assertEqual(rc, 1)
+            self.assertIn('"orig"', buf.getvalue())
+            self.assertIn('"trans"', buf.getvalue())
+
+    def test_cmd_apply_accepts_project_root_directory(self):
+        import sys as _sys
+        with tempfile.TemporaryDirectory() as tmp:
+            tld = os.path.join(tmp, "game", "tl", "schinese")
+            os.makedirs(tld)
+            with open(os.path.join(tld, "a.rpy"), "w", encoding="utf-8") as f:
+                f.write('    # "Hi"\n    ""\n')
+            jp = os.path.join(tmp, "in.json")
+            with open(jp, "w", encoding="utf-8") as f:
+                json.dump([{"file": "a.rpy", "orig": "Hi", "trans": "嗨"}], f, ensure_ascii=False)
+            old_argv = _sys.argv
+            try:
+                _sys.argv = ["autotranslate.py", "apply", tmp, "--input", jp]
+                autotranslate.main()
+            finally:
+                _sys.argv = old_argv
+            with open(os.path.join(tld, "a.rpy"), encoding="utf-8") as f:
+                self.assertIn('"嗨"', f.read())
+
+
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

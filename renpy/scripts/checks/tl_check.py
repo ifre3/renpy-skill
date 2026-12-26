@@ -61,7 +61,7 @@ tl_check.py — Ren'Py 翻译文件静态质检器 v3
     项目的 add_tflag，代码为独立重写。
 
 用法:
-  python tl_check.py <项目根目录或game目录> [--lang schinese] [--fix]
+  python tl_check.py <项目根目录、game目录或game/tl/<lang>> [--lang schinese] [--fix]
                      [--add-tflag] [--max-examples N]
                      [--glossary 术语表.xlsx] [--no-glossary]
                      [--glossary-allow 免检清单.json] [--lang-ratio 0.75]
@@ -91,18 +91,21 @@ try:
 except ImportError:  # 独立拷贝运行时降级：无 CHECKER，门面也发现不了它
     PROJECT, BaseChecker = "project", object
 try:
-    from lang_names import DEFAULT_LANG
+    from lang_names import DEFAULT_LANG, TLDirError, resolve_tl_context
 except ImportError:  # 独立拷贝运行时降级
     DEFAULT_LANG = "schinese"
+    TLDirError, resolve_tl_context = RuntimeError, None
 # 同目录模块（tag_repair 等）在被当作脚本直接启动时也要能 import
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 try:
     from rpy_syntax import iter_bracket_groups as _iter_bracket_groups
     from rpy_syntax import find_string_literal, replace_literal_content
+    from rpy_syntax import is_optional_text_tag as _is_optional_text_tag
 except ImportError:  # 独立拷贝运行时退化为内置实现
     _iter_bracket_groups = None
     find_string_literal = None
     replace_literal_content = None
+    _is_optional_text_tag = None
 # 免检白名单 / 「保留原文」判据的单一出处：shared/allowlist.py
 # （names/make_glossary、polish/screen_quality、polish/plan_batches 共用同一份实现）
 try:
@@ -857,9 +860,35 @@ def _term_matcher(src: str):
     """
     if _ASCII_TERM_RE.match(src):
         return re.compile(
-            r"(?<![0-9A-Za-z])" + re.escape(src) + r"(?![0-9A-Za-z])", re.IGNORECASE
+            r"(?<![0-9A-Za-z_])" + re.escape(src) + r"(?![0-9A-Za-z_])",
+            re.IGNORECASE,
         )
     return re.compile(re.escape(src))
+
+
+def _strip_for_term_match(text: str) -> str:
+    """去掉非转义插值 ``[...]`` 与文本标签 ``{...}``，供术语匹配使用。
+
+    插值里的变量名（如 ``[c_saki_master_name]`` 里的 ``saki``）不是正文自然语言，
+    整块替换为空格以免前后单词粘连；文本标签（如 ``{i}``）直接去掉以免把名字
+    拦腰截断。独立拷贝降级时退回简单方括号正则。
+    """
+    if not text:
+        return ""
+    if _iter_bracket_groups is not None:
+        out, pos = [], 0
+        for _content, full in _iter_bracket_groups(text):
+            start = text.find(full, pos)
+            if start < 0:
+                break
+            out.append(text[pos:start])
+            out.append(" ")
+            pos = start + len(full)
+        out.append(text[pos:])
+        s = "".join(out)
+    else:
+        s = re.sub(r"\[[^\]]*\]", " ", text)
+    return re.sub(r"\{[^{}]*\}", "", s)
 
 
 #: keep 词条允许的「截断形」最短前缀。`{cps=*5}...Autu-{w=0.1}` 这类文字动画
@@ -913,16 +942,24 @@ def check_terms(old: str, new: str, ctx: str, issues: list, terms):
     """
     if not terms or not old.strip() or not new.strip():
         return
-    old_lower = old.lower()
+    old_clean = _strip_for_term_match(old)
+    new_clean = _strip_for_term_match(new)
+    new_compact = re.sub(r"[\s\.…]+", "", new_clean)
+    old_lower = old_clean.lower()
     for src, dst, matcher in terms:
         keep = _is_keep_directive(dst)
-        if not keep and dst in new:
+        dst_compact = re.sub(r"[\s\.…]+", "", dst)
+        if not keep and (
+            dst in new
+            or dst in new_clean
+            or (dst_compact and dst_compact in new_compact)
+        ):
             continue
         # 廉价预筛，避免大术语表 × 大工程时做几十万次正则：命中必须包含首字符，
         # 且不可能比原文还长（两条都只可能漏掉不可能命中的词条，不会漏报）
         if src[0].lower() not in old_lower or len(src) > len(old):
             continue
-        full_hit = matcher.search(old) is not None
+        full_hit = matcher.search(old_clean) is not None
         if not full_hit and not keep:
             continue
         if not keep:
@@ -931,7 +968,7 @@ def check_terms(old: str, new: str, ctx: str, issues: list, terms):
             )
             continue
         if full_hit:
-            if matcher.search(new):
+            if matcher.search(new_clean):
                 continue
             issues.append(
                 (
@@ -944,8 +981,8 @@ def check_terms(old: str, new: str, ctx: str, issues: list, terms):
             )
             continue
         # 截断形：原文把名字切成了半截，判据换成「译文有没有保留这半截」
-        pref = _truncated_prefix(src, old)
-        if pref is None or pref.lower() in new.lower():
+        pref = _truncated_prefix(src, old_clean)
+        if pref is None or pref.lower() in new_clean.lower():
             continue
         issues.append(
             (
@@ -1106,6 +1143,15 @@ def compare(
     )
     if not crash_here:
         ot, nt = tag_names(old), tag_names(new)
+        # 节奏标签（w/nw/p/clear）与斜体标签（i）允许舍弃/增减，不计“标签新旧不一致”；
+        # 多余闭标签等真崩溃风险已在上面 tag_problems 报过。
+        _fb_opt = {"w", "nw", "p", "clear", "i"}
+        _is_opt = (
+            _is_optional_text_tag if _is_optional_text_tag is not None
+            else (lambda n: n.lstrip("/").lower() in _fb_opt)
+        )
+        ot = {n for n in ot if not _is_opt(n)}
+        nt = {n for n in nt if not _is_opt(n)}
         if ot != nt:
             issues.append(
                 (ctx, "显示", "{}标签新旧不一致", f"old={sorted(ot)} new={sorted(nt)}")
@@ -1122,7 +1168,8 @@ def compare(
     #    未翻译在 compare 之前已被拦截，走到这里的都值得报）。目标语言是
     #    日语（--lang ja…）时假名是正文，不查。
     if kana_check:
-        runs = kana_runs(new)
+        # 原文本来就带有的假名片段（如刻意用字体包住的日文昵称 {font=...}あいつ{/font}）不算机翻残片
+        runs = [r for r in kana_runs(new) if r not in old]
         if runs:
             issues.append(
                 (
@@ -1630,11 +1677,10 @@ def print_mqm_scorecard(sc):
 
 def main():
     ap = argparse.ArgumentParser(description="Ren'Py 翻译文件静态质检 v3")
-    ap.add_argument("path", help="项目根目录或 game 目录")
-    # -l/--language/--lang 同一个目标：all 按统一写法透传 `-l <lang>`，
-    # 2026-12-20 前这两项收到 lang2 里不参与逻辑——`all <项目> -l japanese`
-    # 会静默改用默认 schinese 去找 tl，日/韩项目直接报「找不到 tl/schinese」。
-    ap.add_argument("--lang", "-l", "--language", dest="lang", default=DEFAULT_LANG)
+    ap.add_argument("path", help="项目根目录、game 目录或 game/tl/<lang> 目录")
+    # -l/--language/--lang 同一个目标：all 按统一写法透传 `-l <lang>`。
+    # 不传时由 resolve_tl_context 从 tl/ 下现有目录推断（单语言自动识别，不硬猜 schinese）。
+    ap.add_argument("--lang", "-l", "--language", dest="lang", default=None)
     ap.add_argument(
         "--fix",
         action="store_true",
@@ -1728,13 +1774,21 @@ def main():
         )
 
     base = Path(args.path)
-    tl = find_tl_dir(base, args.lang)
-    if not tl:
-        print(f"[错误] 在 {args.path} 下找不到 tl/{args.lang}", file=sys.stderr)
-        sys.exit(2)
-
-    game_dir = tl.parent.parent  # tl/<lang> → game
-    project_root = game_dir.parent
+    if resolve_tl_context is not None:
+        try:
+            project_root, game_dir, tl, resolved_lang = resolve_tl_context(base, args.lang)
+            args.lang = resolved_lang
+        except TLDirError as exc:
+            print(f"[错误] {exc}", file=sys.stderr)
+            sys.exit(2)
+    else:
+        tl = find_tl_dir(base, args.lang or DEFAULT_LANG)
+        if not tl:
+            print(f"[错误] 在 {args.path} 下找不到 tl/{args.lang or DEFAULT_LANG}", file=sys.stderr)
+            sys.exit(2)
+        game_dir = tl.parent.parent  # tl/<lang> → game
+        project_root = game_dir.parent
+        args.lang = args.lang or DEFAULT_LANG
 
     # ── 术语表：显式 --glossary 优先，否则自动探测（本轮核心改动）──
     glossary_path, glossary_auto, glossary_note = resolve_glossary(

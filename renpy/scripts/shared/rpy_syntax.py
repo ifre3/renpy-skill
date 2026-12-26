@@ -36,6 +36,21 @@ _QUOTE_SEARCH_RE = re.compile(r"[\"']")
 _DQ_ESCAPE_RE = re.compile(r'[\\"]')
 _SQ_ESCAPE_RE = re.compile(r"[\\']")
 _TEXT_TAG_RE = re.compile(r"\{(/?)([A-Za-z][A-Za-z0-9_]*)(?:=[^}]*)?\}")
+
+# 可舍弃的节奏/停顿标签（{w}、{w=0.5}、{nw}、{p}、{clear}）：只影响显示停顿，丢了不影响语义和运行。
+DROPABLE_TAG_NAMES = frozenset({"w", "nw", "p", "clear"})
+# 斜体强调标签 {i}：少一对或多一对只改变语气强调、不改句意，允许舍弃或简化（实测也是 warn 刷屏主因）。
+# 粗体 {b}、下划线 {u}、删除线 {s} 不在其中——尤其 {s} 表示“说出去又收回的话”，丢了会把潜台词变成明说。
+OPTIONAL_EMPHASIS_TAG_NAMES = frozenset({"i"})
+# 合并：机翻校验与落盘质检（integrity / tlcheck）共用的“不做原文数量强绑”标签集合（小写、不含斜杠）。
+OPTIONAL_TEXT_TAGS = DROPABLE_TAG_NAMES | OPTIONAL_EMPHASIS_TAG_NAMES
+
+
+def is_optional_text_tag(tag_inner: str) -> bool:
+    """``tag_inner`` 形如 ``i`` / ``/i`` / ``w=0.5`` / ``{i}`` 时，判断是否属于可放宽数量的次要标签。"""
+    s = (tag_inner or "").strip().strip("{}").strip()
+    head = s.split("=", 1)[0].strip().lstrip("/").lower()
+    return head in OPTIONAL_TEXT_TAGS
 _NON_NEWLINE_RE = re.compile(r"[^\r\n]")
 _IDENTIFIER_RE = re.compile(r"[A-Za-z_]\w*")
 

@@ -6,7 +6,7 @@
 
 | 文件 | 什么时候读 / 内容 |
 |------|------------------|
-| [translation_workflow.md](translation_workflow.md) | **汉化主线唯一出处**：第 0 节跨会话账本契约、术语表定稿门、§2.5 术语锁粒度、§2.6 人名统一两步、§2.7 无源码 strings 收集法 |
+| [translation_workflow.md](translation_workflow.md) | **汉化主线唯一出处**：第 0 节跨会话账本契约、§2.5 术语判资格与一份 `glossary.json`、§3.0 开工一次确认门、§2.6 人名统一两步、§2.7 无源码 strings 收集法 |
 | [translation_troubleshooting.md](translation_troubleshooting.md) | 汉化后切不到中文、语言按钮写死、整篇/零星方块、漏句等故障「现象→原因→修复」 |
 | [replace_text_hook.md](replace_text_hook.md) | 没有 `tl/` 的中文游戏、`config.replace_text` 混淆载荷识别，以及「只拆引流、保住汉化」的拆除步骤 |
 
@@ -15,7 +15,7 @@
 | 文件 | 什么时候读 / 内容 |
 |------|------------------|
 | [tl_check.md](tl_check.md) | `tl_check.py` / `tlcheck` 的三级分级（崩溃/显示/提示）、`--fix`、`--score` MQM 与 `--lang-ratio` 分级细则唯一出处 |
-| [translation_polish.md](translation_polish.md) | 译文润色策略：校对与润色分层、封闭标签集、已否决做法、批次账本与复位节拍、抽检与 MQM 评分 |
+| [translation_polish.md](translation_polish.md) | 译文润色策略：默认策略一与低扰动/零 API 选路、剧本块审稿与回填安全、长跑账本与复位节拍、语用与专名批修、抽检与控制样本 |
 | [namebox_translation.md](namebox_translation.md) | 角色名字栏三类说话人机制与全串精确匹配、`Character("Name")` 漏译修复 |
 | [image_text_translation.md](image_text_translation.md) | 图片烧录文字：默认只读盘点的授权门、`image_text.py` 工作流、检测判据与外部工具边界 |
 
