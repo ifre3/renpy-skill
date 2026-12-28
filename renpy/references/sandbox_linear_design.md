@@ -6,7 +6,7 @@
 ## 必要提示（先看这 12 条，正常干活按路由查对应节即可）
 
 1. **自带线性绝不另写一份**：`linear analyze` 报「已内置线性机制」（`gamemode*` 变量、`label linear*`、`jump linear*`、事件表、模式菜单）→ 直接用自带入口，**不改名停用原链、不叠补丁、不加 `--force` 绕过**；原链有问题先 `linear lint` 再在原文件最小修。哪怕原链是前人 AI 写的半成品，只要它是当前实际入口就原地修（§零）。
-2. **先跑 analyze 再选路线**：有导航层调度器（`daypassage`/`weekdaylunch`/`go*` 的 `if → jump` 链）→ **默认三·六「导航层接管」**；调度器只覆盖部分主线、角色事件散落地点标签 → 才考虑三·七「表驱动」；完全无调度器纯沙盒 → `linear add`。作者本人维护源码才用 §三 call 链模板。
+2. **先跑只读 analyze 再选最短路线**：有自带入口直接复用最小修；有导航层调度器（`daypassage`/`weekdaylunch`/`go*` 的 `if → jump` 链）→ **默认三·六「导航层接管」**；调度器只覆盖部分主线、角色事件散落地点标签 → 考虑三·七「表驱动」；完全无调度器纯沙盒 → **优先由 AI 按本节配方直接写最小独立 `.rpy`**（`linear add`/`modify` 已冻结扩张，仅作实验性参考兜底，生成结果仍须人工定稿与实机 `test`）。作者本人维护源码才用 §三 call 链模板。
 3. **选项保留，不用回调自动点菜单**：剧情内 `menu` 让 play 家自己选；别用 mode_callbacks 自动选破坏分支。循环解谜菜单必须原样可玩，不伪造「全自动跳过」。
 4. **完成记账打在出口不打在入口**：入口只记当前项，出口才记完成（`lin_done` / 完成 flag），否则玩家中途存档退出后该段剧情被永久跳过。事件 flag 尽量用作者原 flag，不建镜像 flag。
 5. **`config.label_callbacks` 两个致命点**：① 在 `default` 变量生效前就触发（splashscreen/_errorhandling），回调首行先 `if getattr(store, "...", None) is None: return`；② `JumpException` 必须原样抛回，吞掉它 `renpy.jump` 静默失效。
@@ -223,9 +223,9 @@ default lm_auto = True          # 关掉开关 UI 后默认开线性，否则玩
 
 ## 六、给 AI 的落地顺序
 
-0. `linear analyze <游戏>` 先判路线：有导航层调度器 → 三·六；无调度器纯沙盒 → `linear add`；已有后置手写链 → 下一步验收（注意：只要它当前是实际生效的 Linear 入口，优先原地最小修，不改名替换）。
+0. `linear analyze <游戏>` 先判路线：有导航层调度器 → 三·六；无调度器纯沙盒 → AI 按配方直接写最小独立补丁（`linear add` 仅作实验性骨架兜底）；已有后置手写链 → 下一步验收（只要它当前是实际生效的 Linear 入口，优先原地最小修，不改名替换、不加 `--force`）。
 1. **验收既有链**：`linear lint <游戏> [--chain game/xxx.rpy]`——ERROR（幽灵 flag、目标不存在）多则不宜沿用；WARN（错位、日期算术、重复块）少逐条修。退出码 1 表示查出问题非崩溃。
-2. 纯沙盒 `linear add <游戏>` 生成补丁；事件顺序仍要读调度 label 的 if/elif 链梳理。
+2. 纯沙盒补丁的事件顺序由 AI 读调度 label 的 if/elif 链与剧情 flag 后定稿；若用了 `linear add` 生成骨架，同样必须逐条改写定稿，不直接拿默认推导交付。
 3. **先最小链实机抽测**（主线 + 1~2 条角色链）再扩展，不一次全量排线。
 4. 时间变量统一走单一 `lin_advance`（适配本作 `day/week/time/totaldays` 编码），不多处赋值。
 5. 游戏自带 lint（查 `jump` 目标不存在等编译期问题）+ `linear lint` 复核。

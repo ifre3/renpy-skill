@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""长流程状态账本（translate / polish / creation）的读写工具。
+"""长流程状态账本（translate / polish / review / creation）的读写工具。
 
 ## 为什么要有脚本（2026-12-03）
 
@@ -28,11 +28,12 @@ from datetime import date
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-#: flow → 文件名。三个流程的账本语义一致，只是文件不同。
+#: flow → 文件名。各流程账本语义一致（review 为审稿流程），只是文件不同。
 LEDGER_FILES = {
     "translate": "translate_state.json",
     "polish": "polish_state.json",
     "creation": "creation_state.json",
+    "review": "review_state.json",
 }
 
 DEFAULT_FLOW = "translate"
@@ -42,6 +43,7 @@ KNOWN_PHASES = {
     "translate": ("T0", "T1", "T2", "T3", "T4", "T5"),
     "polish": ("P0", "P1", "P2", "P3"),
     "creation": ("C0", "C1", "C2", "C3"),
+    "review": ("R1", "R2"),
 }
 
 
@@ -241,7 +243,7 @@ def main(argv=None):
             "  decide   落用户决策：--set key=value（可重复）\n"
             "  check    结构体检，有问题退出码 1\n"
             "\n"
-            "  --flow translate|polish|creation   选哪本账（默认 translate）\n"
+            "  --flow translate|polish|review|creation   选哪本账（默认 translate）\n"
             "  --json                            机器可读输出\n"
             "\n"
             "账本位置: <项目>/.cache/<flow>_state.json（原子写 + .bak）"

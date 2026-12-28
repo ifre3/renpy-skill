@@ -1,6 +1,6 @@
 # names/ — 人名翻译统一
 
-> **要点已内联到 [../README.md](../README.md)「names/ — 人名翻译统一」一节**，本文件只留分工与命令。
+> 术语与人名统一是「取证 → AI 定稿 → 脚本回填」的工序，不是一键黑盒。策略与术语判资格见 [../../references/translation_workflow.md](../../references/translation_workflow.md)（§2.5–2.6），全局回填契约见 [../README.md](../README.md)。
 
 | 脚本 | 用途 |
 |------|------|

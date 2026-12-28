@@ -72,7 +72,6 @@ TOOL_SCRIPTS = {
     # ── 润色编排（写批次 JSON/提示词/账本到 -o 目录，不改 tl 文件本身）──
     "polish": os.path.join("polish", "plan_batches.py"),
     # 人工抽样评分：筛行回答不了「精度/漏检」，这个工具用分层抽样 + MQM 汇总补上
-    "tlaudit": os.path.join("polish", "audit_sample.py"),
     # 图片烧录文字汉化：scan/scaffold/apply/gui 四子命令，需显式调用、不进 all
     "imagetext": os.path.join("translate", "image_text.py"),
 }
@@ -81,7 +80,7 @@ TOOL_SCRIPTS = {
 TOOL_DESC = {
     "lint": "调用 SDK lint 和翻译专项检查",
     "namebox": "同步角色名字框翻译（按术语表）",
-    "fixtags": "尝试修复丢失的文本标签（低置信度只生成人工清单）",
+    "fixtags": "修复丢失文本标签（高置信映射修复；项目覆盖表须外部 JSON --overrides，默认不绑特定游戏）",
     "fixcomments": "翻译注释中的术语反向恢复为英文原文",
     "patchsay": "修补 renpy.say() 硬编码英文（按 translate/renpy_say_replacements.csv）",
     "linear": "线性模式: analyze 分析 / add 生成补丁 / modify 校验事件表",
@@ -92,12 +91,11 @@ TOOL_DESC = {
     "perfpanel": "添加/移除性能浮层（--remove）",
     "rmsuffix": "移除文件名 _translated 重复后缀",
     "urm": "URM 安装/卸载/体检（不代下载，--apply 才落盘）",
-    "unrpyc": "下载 unrpyc 并反编译 .rpyc",
+    "unrpyc": "薄桥接本机 rpycdec / 本地 unrpyc.py 反编译 .rpyc（不下载）",
     "tablet": "安卓平板变体强制补丁（需拷入 SDK 内运行）",
     "optimize": "批量压缩图片/音频（全量降级时退出码 1，见 --help）",
     "analyze": "项目结构分析（labels/screens/图片/悬空引用，只读）",
-    "polish": "润色批次规划：场景感知切批 + 提示词 + 账本（写到 -o，不碰 tl）",
-    "tlaudit": "译文人工抽样评分：分层抽样 + 评分单 + MQM 汇总（只读）",
+    "polish": "批次规划：按场景切连续剧本块（--mode polish 润色 / --mode review 审稿），只写 -o 目录",
     "imagetext": "图片烧录文字：scan 只读盘点 / scaffold 骨架 / apply 出图（替换需用户授权，--apply 落盘）",
 }
 
@@ -125,8 +123,8 @@ STRUCT_GROUP = ["integrity", "label", "type", "duplicate", "button", "typography
                 "tlcoverage"]
 FIX_GROUP = ["fixtags", "fixcomments", "patchsay", "langbtn"]
 #: 润色编排：只读 tl（回扫场景 label）+ 写 -o 目录的批次/提示词/账本。
-#: 不进 all —— 它需要 --pool/--candidates 等专属参数，all 只透传项目路径。
-POLISH_GROUP = ["polish", "tlaudit"]
+#: 不进 all —— 它需要 --tl/--pool 等专属参数，all 只透传项目路径。
+POLISH_GROUP = ["polish"]
 SETUP_GROUP = ["i18n", "lang", "fonts", "perfpanel", "rmsuffix", "unrpyc", "tablet", "optimize"]
 
 ALL_GROUP = (CHECK_GROUP + CRASH_GROUP + I18N_GROUP + STRUCT_GROUP
@@ -178,9 +176,9 @@ ALIASES = _build_aliases()
 #: 自带 `--json` 语义的注册子命令：门面原样透传，不再包装。
 #: - flag 型：`linear lint ... --json` 打自己的 JSON
 #: - path 型：`charname --json out.json` / `payloadscan --json out.json` /
-#:   `tlaudit --json out.json` 是导出路径；不带路径时门面接管（见 CLI）
+#:   `payloadscan --json out.json` 是导出路径；不带路径时门面接管（见 CLI）
 NATIVE_JSON_FLAG = {"linear"}
-NATIVE_JSON_PATH = {"charname", "payloadscan", "tlaudit"}
+NATIVE_JSON_PATH = {"charname", "payloadscan"}
 
 
 def script_path(name):

@@ -172,7 +172,7 @@ python -c "import zlib,sys; sys.stdout.buffer.write(zlib.decompress(zlib.decompr
 ```
 
 `.rpyc` 里搜不到关键字是正常的——`.rpyc` 为 zlib 压缩且槽位序列化，明文 grep 无效。
-要查编译产物需先反编译（`scripts/unrpyc.py` 或 renpy-script-decompile 技能），
+要查编译产物需先反编译（本机已装 `rpycdec` / `unrpyc` 或仓库外 renpy-script-decompile 技能；内置 `unrpyc` 子命令只是不下载的本机薄桥接），
 或按 [player_tools.md](player_tools.md) 的路子直接读 `.rpy` 源。
 
 ## 4. 拆除（保汉化、去引流）
@@ -262,6 +262,16 @@ Dissonance 实测：搬 280 条 UI 文本，删钩子后 lint 照常加载 44,38
 **要提升质量只有一条路：补全整句映射**，让兜底极少触发。改词表不动 `.rpy`。
 
 ---
+
+## 6. 可选交付策略：官方 `config.say_menu_text_filter` 整句字典补丁（思路来源 `for-the-plot`，MIT）
+
+当项目**无源码只有 `.rpyc`/`.rpa`**、或**游戏频繁更新、需要长期维护且不改原脚本**时，比 `config.replace_text` 更省心的官方机制是整句字典 filter（Ren'Py 自带的 `config.say_menu_text_filter`，不是第三方工具）：
+
+- **原理**：`say_menu_text_filter` 收到的是引擎即将显示的**整句 say/menu 文本**（不是 `replace_text` 那种按 `{}` 标签切开的纯文本片段），因此可以按「英文原文整句 → 译文」精确查字典；未命中**静默回退原文，永不崩对白**。
+- **最小补丁结构**（新建独立 `game/<lang>_patch/`，不碰原脚本）：`init -1` 注册 filter + 空的 `translate <lang> python: pass`（让 Ren'Py 认识该语言）、`init 0` 装原文→译文字典；若游戏已有 filter（如 mod），**先包装原 filter 再执行本字典（translate-then-chain）**，并借 `start`/`after_load` 回调重试安装以防被 mod 后装覆盖。
+- **边界**：filter 只覆盖 say/menu 文本；screen 硬编码与 `_()` 字符串走原生 `translate <lang> strings:` 块（`old`/`new` 对），不要塞进 filter 字典。大写的手机/菜单文本可先在 filter 内做大小写归一化查找。
+- **验收与卸载**：`renpy.notify` 可显示字典条数、命中数与 filter 是否仍挂载（被覆盖则报 `OVERRIDDEN`）；交付只需复制 `game/<lang>_patch/` 一个文件夹，卸载删该文件夹即可，游戏更新后按英文原文键仍可命中（原文改动的那几句自然回退）。
+- **来源与许可证**：设计思路摘自 [Waiyakorn1879/for-the-plot](https://github.com/Waiyakorn1879/for-the-plot)（MIT）的 `references/patching.md`，此处只记录官方机制与设计判据，**未复制其脚本代码**；按本 skill 写入安全网，AI 现场生成最小 `.rpy` 后仍须跑官方 `lint` 与实机 `test`。
 
 ## 与其他条目的关系
 

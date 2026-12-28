@@ -1,6 +1,6 @@
-# linear/ — 剧情线性模式
+# linear/ — 剧情线性模式（重工作流）
 
-> **要点已内联到 [../README.md](../README.md)「linear/ — 剧情线性模式」一节**，本文件只留子命令速查。
+> 本组是**重工作流，不是顺手单跑一段的小工具**：按 `analyze` 判路线 → 复用/生成 → `lint` 证伪与定稿 → 硬闸验证 → 实机 `trace` 的工序走。设计范式见 [../../references/sandbox_linear_design.md](../../references/sandbox_linear_design.md)，统一安全网见 [../README.md](../README.md)。本文件只留子命令速查与判决口径。
 
 给 Ren'Py 游戏增加 / 修改**线性模式**（按顺序自动串剧情，跳过沙盒地图导航）。
 
@@ -8,17 +8,19 @@
 |---|---|---|
 | `analyze <游戏目录>` | 任意 | 检测线性机制（自带入口优先）、**导航层调度器**、链式路由文件，统计场景候选 |
 | `lint <游戏目录> [--chain F] [--table] [--txt PATH] [--json]` | 已有补丁（链式 / 表驱动） | 链式：幽灵 flag / 编号错位 / 日期算术 / 重复块 / 钩子覆盖；表驱动：表项存在性 / 完成 flag 真实性 / 出口覆盖 / 编号回退 / 表外漏排 / **场景内分支漏登记**（落穿进来、或 `call screen` 弹出的屏里 `Jump()` 的目标没写进 `LM_NOREDIRECT`，内容会被静默跳过）；`--txt` 另导出人读的事件排列清单 |
-| `add <游戏目录>` | 纯沙盒（无调度器、无既有链） | 生成 `game/zzz_linear_mode.rpy` 补丁 |
-| `modify <游戏目录>` | 自带事件表 | 校验完整性、导出 CSV、`--append-new` 追加遗漏 |
+| `add <游戏目录>` | 纯沙盒（实验性参考兜底，冻结扩张） | 生成 `game/zzz_linear_mode.rpy` 骨架；默认优先 AI 按配方直接写最小补丁，用 `add` 时也必须改写定稿表与门控 |
+| `modify <游戏目录>` | 自带事件表（实验性参考兜底） | 校验完整性、导出 CSV、`--append-new` 追加遗漏；优先在原事件表最小修 |
 | `lm_verify.py <游戏目录> [--patch FILE]` | 表式补丁（`zzz_linear_mode.rpy`） | 四项结构审计：A 表完整性 / B 顺序 hazard（提示，非失败）/ C 外部依赖（硬伤）/ D FF 守卫语义；退出码 0 = A/C/D 通过，1 = 有问题。独立脚本不入门面，直接 `python linear/lm_verify.py` 运行 |
 | `lm_save_progress.py <游戏目录> [--last N] [--slots a,b] [--history N] [--json]` | 表式补丁 | **不启动游戏读存档**：按时间列出每个存档的 `lm_last`/`lm_pos`/日历/当前执行节点，标出最远进度，并在最近几个存档位置相同且跨 ≥30 分钟时提示「可能在原地打转」；`--history` 附带最后几句对话。用来定位「玩到哪 / 卡在哪」 |
 | `lm_redirect_check.py <游戏目录> [--patch FILE]` | 表式补丁 | 离线验证「跳转接管」语义：把补丁里的 `lm_label_callback` 抽出来在假 renpy 环境执行，断言落穿 / `jump` 收尾都要接回下一场，回滚重放与开局读档入口不误跳，表内互跳记账正常。退出码 0 = 通过 |
 | `lm_jump_scan.py <游戏目录> [--patch FILE] [--fan-in N] [--json]` | 表式补丁 | 扫**场景体内的 `jump`**：目标是表内场景、跳过集、纯导航（无台词）或高入度调度中心以外的，都判定为「这条分支会被回调当成场景结束而整段跳过」。补 `lint` 第 8 项够不到的菜单选项 `jump` 与普通 `jump`。退出码 0 = 无可疑，1 = 有可疑/动态出口 |
 
-## 独立脚本定性（哪些能当硬闸，哪些只当线索）
+## 主链与辅助脚本分工（哪些进主流程，哪些按需排查）
 
-四个 `lm_*` 脚本不进 CLI 门面，但它们决定了「补丁能不能发」。按**有无回归**分两档，
-别把线索当验收：
+**交付前主链**：`analyze` →（有自带线性就复用原链最小修并 `lint --chain`）/（纯沙盒补丁链：AI 定稿表与门控 → 事件排列 TXT + 顺序分析 → `lm_verify.py` → `lm_redirect_check.py` → `lint --table --txt`）→ `trace --report` 实机跑一段。
+下面 4 个 `lm_*` 独立脚本不进 CLI 门面：**前两个表式硬闸在表式主链里必跑**；`lm_jump_scan.py` 用于「改表或加场景后查分支被吞」的定点排查，`lm_save_progress.py` 只在排查玩家卡点/原地打转时按需跑，不必每轮都跑。
+
+按**有无回归与用途**分档（别把线索当硬闸）：
 
 | 脚本 | 回归 | 能当硬闸吗 | 已知失效模式 |
 |---|---|---|---|
@@ -45,7 +47,7 @@ python linear/lm_redirect_check.py MyGame-1.0-pc  # 场景演完会不会被接�
 python linear/lm_save_progress.py MyGame-1.0-pc --history 3   # 存档看进度 / 卡点
 ```
 
-**事件排列清单（`--txt PATH`）**：只对表驱动补丁有效（链式补丁没有固定顺序表，会打一行 WARN 后跳过）。相对路径按**项目根**解析——清单是交付给人看的，放游戏根；写进 `game/` 会被 lint 扫、被 distribute 打包，非 ASCII 名还会报 note。清单四段：结论 / 逐条排列（序号、label、来源行、门控、场景首句、`if day ==` 与回跳提示）/ 门控补偿表 / 静态体检明细。生成靠解析、不靠手抄，所以改表后能直接 diff。
+**事件排列清单（`--txt PATH`）**：只对表驱动补丁有效（链式补丁没有固定顺序表，会打一行 WARN 后跳过）。相对路径按**项目根**解析——清单是交付给人看的，放游戏根（注意：SKILL.md 通用纪律默认过程产物落 `.cache/`，但本 TXT 是用户明确要求的强制交付物，故落游戏根）；写进 `game/` 会被 lint 扫、被 distribute 打包，非 ASCII 名还会报 note。清单四段：结论 / 逐条排列（序号、label、来源行、门控、场景首句、`if day ==` 与回跳提示）/ 门控补偿表 / 静态体检明细。生成靠解析、不靠手抄，所以改表后能直接 diff。
 
 **txt 之后的顺序分析（不是交付终点）**：清单出来后按
 [references/sandbox_linear_design.md](../../references/sandbox_linear_design.md) 七 逐条定稿：
@@ -131,4 +133,4 @@ if→jump 链），说明作者已有事件真相源，应**接管导航层复�
 Linear 入口」，链/表只作附带信息；原链有缺陷用 `lint` 定位后在原文件最小修复。
 链文件按「单 label 内 ≥5 块且占全文 ≥60%」识别，散块（如 `IrisEvents` 2/4）不再误报。
 2026-12 教训：把自带 `linearstuff.rpy` 改名 `.bak`、换队列表补丁属于乱改，恢复成本
-远高于一行编号修复。已知边界与手动干预方式见 [../README.md](../README.md)。
+远高于一行编号修复。已知边界与手动干预方式见 [../../references/tools_boundaries.md](../../references/tools_boundaries.md)。

@@ -6,8 +6,8 @@
 
 - checks/tl_check.py       术语未保留检查
 - names/make_glossary.py   未翻译报告
-- polish/screen_quality.py 外文残留
-- polish/plan_batches.py   Tier 分类（刻意保留项被升级成 Tier B）
+- checks/tl_check.py        未翻译豁免与硬保留判据
+- names/make_glossary.py      术语候选抽取（跳过刻意保留不译词）
 
 两条路，别混用：
 

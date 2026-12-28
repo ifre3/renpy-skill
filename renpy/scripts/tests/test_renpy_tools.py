@@ -1084,6 +1084,96 @@ class TestMissingTagFixer(unittest.TestCase):
                 self.assertIn('mmc "{i}真的{/i}重要"', stream.read())
             self.assertTrue(os.path.isfile(path + ".bak"))
 
+    @staticmethod
+    def _bare_issue(rel="chapters/ch1.rpy", line=2797, cn="看到它", en="{i}see{/i} it"):
+        return {
+            "file": rel, "line": line, "cn": cn, "en": en,
+            "missing_tags": ["i"], "has_html": False,
+            "italic_contents": [], "s_contents": [],
+        }
+
+    def test_no_builtin_project_line_overrides(self):
+        fixer = self._load_fixer()
+        category, _, _ = fixer.classify_and_fix(self._bare_issue())
+        self.assertEqual(category, "Z_manual")
+        custom = {("chapters/ch1.rpy", 2797): [("看到", "{i}看到{/i}")]}
+        category, new_cn, _ = fixer.classify_and_fix(
+            self._bare_issue(), overrides=custom
+        )
+        self.assertEqual(category, "F_override")
+        self.assertEqual(new_cn, "{i}看到{/i}它")
+
+    def test_load_overrides_json_normalizes_separators(self):
+        fixer = self._load_fixer()
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = os.path.join(tmp, "overrides.json")
+            with open(cfg, "w", encoding="utf-8") as stream:
+                json.dump({"chapters\\ch1.rpy:2797": [["看到", "{i}看到{/i}"]]}, stream)
+            loaded = fixer.load_overrides(cfg)
+            category, new_cn, _ = fixer.classify_and_fix(
+                self._bare_issue(rel="chapters/ch1.rpy"), overrides=loaded
+            )
+            self.assertEqual(category, "F_override")
+            self.assertEqual(new_cn, "{i}看到{/i}它")
+
+
+class TestUnrpycBridge(unittest.TestCase):
+    @staticmethod
+    def _load_bridge():
+        import importlib.util
+
+        path = os.path.join(_TOOLS, "unrpyc.py")
+        spec = importlib.util.spec_from_file_location("unrpyc_bridge", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_pending_filter_skips_existing_rpy(self):
+        bridge = self._load_bridge()
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("a.rpyc", "a.rpy", "b.rpyc"):
+                with open(os.path.join(tmp, name), "wb") as stream:
+                    stream.write(b"x")
+            pending, skipped = bridge.pending_rpyc_files(tmp)
+            self.assertEqual([os.path.basename(p) for p in pending], ["b.rpyc"])
+            self.assertEqual(skipped, 1)
+            pending_all, skipped_all = bridge.pending_rpyc_files(tmp, clobber=True)
+            self.assertEqual(len(pending_all), 2)
+            self.assertEqual(skipped_all, 0)
+
+    def test_pending_skips_tl_and_cache_by_default(self):
+        bridge = self._load_bridge()
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel in ("tl/schinese/a.rpyc", "cache/b.rpyc", "saves/c.rpyc", "sub/d.rpyc"):
+                full = os.path.join(tmp, rel.replace("/", os.sep))
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, "wb") as stream:
+                    stream.write(b"x")
+            pending, _ = bridge.pending_rpyc_files(tmp)
+            self.assertEqual([os.path.basename(p) for p in pending], ["d.rpyc"])
+            all_pending, _ = bridge.pending_rpyc_files(tmp, include_tl=True)
+            self.assertEqual(sorted(os.path.basename(p) for p in all_pending), ["a.rpyc", "d.rpyc"])
+
+    def test_build_commands_keep_in_place_and_batch(self):
+        bridge = self._load_bridge()
+        files = [f"f{i}.rpyc" for i in range(3)]
+        rpyc_cmds = bridge.build_commands(
+            "rpycdec", "rpycdec.exe", files, rpycdec_subcmd=("rpyc", "decompile"), batch_size=2
+        )
+        self.assertEqual(len(rpyc_cmds), 2)
+        self.assertEqual(rpyc_cmds[0], ["rpycdec.exe", "rpyc", "decompile", "f0.rpyc", "f1.rpyc"])
+        self.assertNotIn("-o", rpyc_cmds[0])
+        unp_cmds = bridge.build_commands("unrpyc", "C:/u/unrpyc.py", files[:1], clobber=True)
+        self.assertEqual(unp_cmds[0], [sys.executable, "C:/u/unrpyc.py", "f0.rpyc", "-c"])
+
+    def test_missing_backend_never_downloads_and_returns_2(self):
+        bridge = self._load_bridge()
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(bridge.shutil, "which", return_value=None):
+                rc = bridge.main([tmp, "--backend", "rpycdec"])
+            self.assertEqual(rc, 2)
+            self.assertFalse(os.path.exists(os.path.join(_TOOLS, "_unrpyc_src")))
+
 
 class TestImprovedScanningAndIntegrity(unittest.TestCase):
     def test_scan_arbitrary_speaker_name(self):

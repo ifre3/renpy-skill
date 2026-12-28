@@ -11,7 +11,7 @@
 4. **批次边界落在完整条目上**：绝不截断半句；同一场景 label 的块尽量聚合，随批附术语表与上下文。
 5. **结构守恒**：只填空的 `new`/`""`，不手改 `old`；`{tag}`、`[插值]`、`%%`、转义逐字保留；已有译文默认跳过。
 6. **彩蛋/编码串不套「原文（译文）」**：hex/base64/URL 与谜题彩蛋逐字照留、零括注（含 `[{]%` 要写成 `[[`/`{{`/`%%`）；只有读不懂会断剧情的引文才译进正文，原文最多首次括注一次。
-7. **无源码（只有 rpa/rpyc）**：优先 strings 收集法（`RENPY_UPDATE_STRINGS=1` 走遍分支收 `strings.rpy`）+ 收不到的用 `config.replace_text` 兜底；非必要不解包反编译。
+7. **无源码（只有 rpa/rpyc）**：优先 strings 收集法（`RENPY_UPDATE_STRINGS=1` 走遍分支收 `strings.rpy`）+ 收不到的用 `config.replace_text` 兜底；非必要不解包反编译（必须解包/反编译时直接调本机已装 `rpycdec`/`unrpyc` 外部 CLI 先 `--help`，或仓库外 `renpy-script-decompile` 技能，内置 `unrpyc` 仅为不下载薄桥接）。
 8. **语言切换别写 `config.language`**：首次默认语言用 `config.default_language`（或 `switch_default_language.py`），语言按钮用 `langbtn` / `Language(...)`。写 `config.language` 会永久锁死玩家切换。
 9. **翻译 ID 跟引擎版本绑定**：生成骨架优先用**游戏自带引擎或同版本 SDK**；跨版本（如 8.5→8.6）会让 voice-only 块变孤儿（`§2.5` 故障见 [translation_troubleshooting.md](translation_troubleshooting.md)）。rpyc-only 项目不跑全局 compile。
 10. **收尾「全绿 ≠ 翻完」**：必跑 `tlcoverage`（查源脚本有无 tl 文件，`untranslated` 看不见整文件缺失），再按 §5b.1 三层查 screen 硬编码与 Python 数据长文，最后进游戏固定路线目验。
@@ -38,7 +38,7 @@
 
 > **适用边界（轻活不套重流程）**：账本只服务**全量/大批量、跨多批甚至跨会话**的长任务。几十句级定点修改、局部精修或审稿返工**不建账本、不走下面的续跑四步仪式**，直接「读原文写译文 → `apply --input` → `tcheck`」收尾（见 §3.1 末尾轻装做法）。
 
-上下文压缩、中断或换人接手后，最容易犯的错是**从头重跑已完成的活**。进度落 `<项目根>/.cache/translate_state.json`（润色用 `polish_state.json`、创作用 `creation_state.json`，语义一致），字段：
+上下文压缩、中断或换人接手后，最容易犯的错是**从头重跑已完成的活**。进度落 `<项目根>/.cache/translate_state.json`（润色用 `polish_state.json`、审稿用 `review_state.json`、创作用 `creation_state.json`，同一套 `state_ledger` 结构），字段：
 
 ```json
 {
@@ -51,7 +51,7 @@
 }
 ```
 
-**读写走 CLI，别手改 JSON**：`state show|init|advance|decide|check <项目> [--flow translate|polish|creation] [--json]`（CLI 已做原子写 + `.bak`、`done` 幂等去重、`check` 查缺字段/空 `next`）。
+**读写走 CLI，别手改 JSON**：`state show|init|advance|decide|check <项目> [--flow translate|polish|review|creation] [--json]`（CLI 已做原子写 + `.bak`、`done` 幂等去重、`check` 查缺字段/空 `next`）。
 
 **阶段编号**（进度播报与 `phase` 统一用）：
 
@@ -76,9 +76,9 @@
 
 账本不存在 = 新任务走正常流程，不搞「先全项目重扫一遍」。
 
-## 0.5 用户沟通契约（开工前的分工，唯一出处见 polish §用户沟通契约）
+## 0.5 用户沟通契约（开工前的分工，清单见 translation_polish.md「用户沟通契约」节）
 
-面向非技术用户：**用户是决策者，执行者不替用户拍板**。开工前报量级/代价/档位让用户选；风格定调给例句挑；汇报说「改了什么」配对照例句，不堆术语；异常讲「几条没改、为什么、什么影响」。五触点全文见 [translation_polish.md](translation_polish.md) 的「用户沟通契约」节。
+面向非技术用户：**用户是决策者，执行者不替用户拍板**。开工前报量级/代价/档位让用户选；风格定调给例句挑；汇报说「改了什么」配对照例句，不堆术语；异常讲「几条没改、为什么、什么影响」。触点清单见 [translation_polish.md](translation_polish.md) 的「用户沟通契约」节。
 
 ## 1. 文件校验（必做）
 
@@ -144,21 +144,29 @@ $env:RENPY_LANGUAGE="schinese"; $env:RENPY_UPDATE_STRINGS="1"
 
 ### 3.0 开工确认门（项目级翻译必经，一次问清，不连环追问）
 
-摸底后用**一次提问**（可用单选/多选组合题）把下列决定一起确认，**不要拆成术语门、粒度门、风格门连停三轮**。用户回「按默认/直接开翻」就按默认立即开工：
+**官方 `translate` 短路径与实测陷阱**（2026-12-27 在本机 SDK 与真实游戏副本实测通过，无需 LinguaGacha）：
+- 生成基线：匹配版本 SDK 跑 `<sdk_python> <sdk>/renpy.py <项目> translate <lang>`；发行版游戏优先用**游戏自带引擎启动器** `<游戏目录>/lib/py3-*/python.exe <游戏目录>/<Game>.py <临时项目目录> translate <lang>`（用游戏自身引擎版本解析，避免新 SDK 版本差，且项目路径指临时副本不碰原目录）。
+- 纯 `.rpyc` 项目官方 `translate` 只读 `.rpy`（只产 `common.rpy`）：先用 `renpy-tools-cli.py unrpyc` 反编译补出 `.rpy`（放在临时项目 `game/` 下）再跑 `translate`。
+- 官方骨架目标行默认填入**原文**而非空 `""`：`autotranslate scan` 默认会显示 `0 待翻译`；API 机翻要加 `autotranslate translate <tl_dir> --skip-same`，宿主 AI 翻译用 `scan --skip-same`（或 `collect_pending(..., skip_same=True)`）取 `{file, orig, line}` 后生成 JSON，执行 `autotranslate apply <tl_dir> --input <json> --overwrite` 回填，再跑 `tlcheck` 验收（实测回填数与 `tlcheck` 剩余 `new==old` 数完全吻合）。
 
-1. **翻译路线（三选一）**：
+**定位边界（2026-12-27 用户明确）：本 skill 不整合专业整游初翻流程**（不内建 AiNiee/LinguaGacha 那种多引擎批量机翻调度、整游工程管理与自动术语库生产管线）。整游初翻只有两条路，先问用户选哪条；初翻完成后，质检、术语统一、补漏与润色提质都由本 skill 接手。
 
-   | 路线 | 适用 | 现实约束（如实告知用户） |
+摸底后用**一次提问**（可用单选/多选组合题）把下列决定一起确认，**不要拆成术语门、粒度门、风格门连停三轮**。用户回「按默认/直接开翻」时按下面默认处理（默认优先问外部工具意愿；用户不愿装/没 key 则用补译工具）：
+
+1. **初翻路线（二选一，不含后处理）**：
+
+   | 路线 | 适用 | 现实约束与做法（如实告知用户） |
    |------|------|------|
-   | **① 内置 `autotranslate.py` 机翻（本地/自有 OpenAI 兼容 API）** | 本地 LM Studio 小模型（如 MT3/Hy-MT 1.8B）或自有 API 批量初翻/重翻；免费、快、量大 | 纯文本管线 + 超简语用提示词；标签由脚本保护校验；产出仍是机翻水平，细腻双关与梗靠后续润色补 |
-   | **② AI 直接逐批翻 / 润色提质（默认质量优先）** | 已有初翻要提质、小中体量精翻、边翻边修 | 意译与语用判据全套生效，比纯机翻更懂梗与上下文；大体量分批/跨会话走账本 |
-   | **③ 外部工具（如 LinguaGacha）** | 用户已有该环境 | key 走环境变量或工具配置，不让用户把 key 贴进会话；未安装先问用户，不静默装 |
+   | **① 外部专业翻译工具（AiNiee / LinguaGacha 等）** | 整游大体量初翻、想要成熟术语库/批量机翻调度的用户 | **主动询问用户是否已装、或愿不愿意自行下载安装** AiNiee（AGPL-3.0 系，只外部使用不 vendor 不抄代码）或 LinguaGacha，由用户自配模型 API key（可提示本机 SDK 目录已有 `AiNieeOutput/`，若用户有 AiNiee 环境优先复用）。**优先让用户在工具自己的 GUI/CLI 里跑完初翻**产出译文或 `tl` 文件，skill 不代管整游初翻管线；用户明确要求且工具已装时，也可 AI 子进程黑盒调其官方 CLI（先 `--help`）。未安装不静默下载；LinguaGacha 须告知「准备阶段可能改输入目录 + CLI 默认选覆盖式翻译包」，只在干净副本上操作或用 `run -p` 明确指定独立 `game/tl/<lang>/` 包，验收同时看 rc=0 与 JSONL `finished.status=="done"`，发布译作按其 README 显著署名。命令细节见 `tools_boundaries.md` §2 |
+   | **② 用 skill 自带补译工具（轻量补译/补漏/小批量）** | 用户不想装外部工具，或只需补漏句、补新增文本、翻小章节/零散 strings | 本 skill 的补译定位，**不当专业整游初翻引擎宣传**：a) 本地 LM Studio 小模型（如 MT3/Hy-MT 1.8B）或自有 OpenAI 兼容 API → `autotranslate.py translate`（默认只补空译文/漏句；官方骨架预填原文须加 `--skip-same`）；b) 不花 API 钱 → 宿主 AI 用 `autotranslate.py scan --skip-same` 取原文，按上下文直翻成 JSON 后 `autotranslate.py apply --input <json> --overwrite` 回填。产出仍需 `tlcheck` 验收 |
 
-2. **范围**：只补空译文（`autotranslate translate` 默认）／重翻已有非空旧译文（`autotranslate translate --retranslate` + `apply --overwrite`，先备份）／润色提质（`polish` 管线）。
+   **公共后处理（两路通用，不属于初翻路线本身）**：初翻出来后统一走 `tlcheck`（崩溃/标签/插值）→ `termlock` / `names`（术语与人名一致）→ `tlcoverage`（覆盖缺口）→ 用户要提质再做 `polish` 批次链（审稿 `--mode review` 查错、润色 `--mode polish` 改顺，统一 `autotranslate.py apply` 回填）。
+
+2. **范围**：只补空译文（`autotranslate translate` 默认）／重翻已有非空旧译文（`autotranslate translate --retranslate` + `apply --overwrite`，先备份）／润色/审稿提质（`polish` 批次链）。
 3. **人名与专名粒度**：给默认建议（人名统一保留原文或统一译名、组织与作品特有概念默认汉化），附 3–5 个代表人名例让用户顺手拍板（结合 §2.5 结果）。
 4. **目标语言**：默认按 `game/tl/<lang>/` 路径推断，一并确认即可。
 
-风格与语体规则：用户没特殊要求时用默认（对白自然口语、旁白中性、脏话等强度、数字随原文），**不默认追问 5 条风格卡**。需要固定特殊文风（贵族腔、方言、敬语规则）时写 `<项目根>/.cache/style.md`，由 `plan_batches.py --style` 自动整段注入每批润色 prompt。**「对白口语」≠ 全员拉平**：教授/贵族/古人、书信与系统文案照旧书面（判据见 [translation_polish.md](translation_polish.md) §13.3）。
+风格与语体规则：用户没特殊要求时用默认（对白自然口语、旁白中性、脏话等强度、数字随原文），**不默认追问 5 条风格卡**。需要固定特殊文风（贵族腔、方言、敬语规则）时写 `<项目根>/.cache/style.md`，由 `plan_batches.py --style` 自动整段注入每批润色 prompt。**「对白口语」≠ 全员拉平**：教授/贵族/古人、书信与系统文案照旧书面（判据见 [translation_polish.md](translation_polish.md) 的「判据与术语」节）。
 
 ### 3.1 批次切分（按工具真实行为对齐）
 
@@ -185,7 +193,7 @@ $env:RENPY_LANGUAGE="schinese"; $env:RENPY_UPDATE_STRINGS="1"
   - **不举具体标签例子**（不在提示词写 `{i}`/`{color=...}`/`{s}` 示例）：实测 1.8B 模型会被示例带毒，给原文没颜色标签的句子自己加 `{color=red}`，或合并相邻划线标签。
   - **语用语境交给三样东西**：①提示词里的「贴合语境、自然地道」；②连续场景批内上下文；③批内命中的 `glossary.json` 专名提示（人名值写 `"保留原文"` 时提示「保留原文不译，原样写 X」，人名不进表则被意译是普通名词）。
 - **AI 直接翻 / 审校**：角色定位「本地化译者，用目标语言母语者的话重写原意」，结构保护 `{tag}` / `[插值]` / `%%` / 转义，只输出译文。
-- **语用对等先于语义对等**：先保住话在做什么（请求/反讽/安抚/调情），暗示、双关、刻意模糊留给读者推，不替作者解释、不把反问改陈述；双关优先等效重造，其次同场景补偿。判据见 [translation_polish.md](translation_polish.md) 第 12 节。
+- **语用对等先于语义对等**：先保住话在做什么（请求/反讽/安抚/调情），暗示、双关、刻意模糊留给读者推，不替作者解释、不把反问改陈述；双关优先等效重造，其次同场景补偿。判据见 [translation_polish.md](translation_polish.md) 的「判据与术语」与「高频盲区速查」节。
 
 ### 3.3 基本规则
 
@@ -210,14 +218,14 @@ $env:RENPY_LANGUAGE="schinese"; $env:RENPY_UPDATE_STRINGS="1"
 3. **等宽字形**：中文替换字体常缺等宽拉丁字形，hex/base64 要对齐就给该行单独挂 `{font=...}` mono 字体，不为此换全局字体。
 
 质检口径（判据唯一出处 `scripts/shared/allowlist.py::is_hard_preserve`）：
-- **自动豁免**：整行是 hex/base64/URL/路径/UUID → `tlcheck` 未翻译通道免检并回显行数，`screen_quality` 也不报外文残留。夹了汉字或英文单词的行不豁免。
+- **自动豁免**：整行是 hex/base64/URL/路径/UUID → `tlcheck` 未翻译通道免检并回显行数。夹了汉字或英文单词的行不豁免。
 - **人工豁免**：整句刻意保留（拉丁引文等）→ 把**整句**登进 `.cache/glossary_allowlist.txt`（一行一条；词级条目放过不了整句）。
 - **审计**：`tlcheck --no-hard-preserve` 关掉两类豁免全按未翻译报。
 - **一致性**：同一彩蛋多次出现逐字一致（进术语表备注或白名单）。
 
 ## 4. 审查循环（Review & Polish）
 
-- 新翻完成后对全部已翻译内容（含旧译文）做一轮术语与语用扫描（`termlock`、`duplicate`、`screen_suspicious.py`），系统性误译形态记进 `.cache/polish/glossary.md`（可选）或风格卡，走定向批修，不整篇反复重润。总结只报：成功/警告/跳过条数与 1–3 组对照例句。
+- 新翻完成后先做机器一致性扫描（`termlock`、`duplicate`、`tlcheck`），再按需走 `polish --mode review` 对照原文审稿；系统性误译形态可补进 `glossary.json` 或风格卡 `.cache/style.md`，走定向批修，不整篇反复重润。汇报时给成功/警告/跳过条数与典型改前改后例句。
 - **格式问题不靠模型自评**：`autotranslate.py translate` 对译文做纯规则校验（标签/变量守恒、配对嵌套），不合格落 `status=warn` 且默认不写回 `.rpy`，不做 issues 反馈重译（小模型会复述提示污染译文）。warn 用 `--retry warn` 重翻，或人工确认后 `apply --include-warnings` 写回（`\"` 引号转义变成中文弯引号“...”不算丢失，不报 warn）。
   - **`autotranslate.py` 纯文本管线速查**：模型只输出一句一行的纯译文。`{...}` 标签原样发给模型；`[...]` 变量、`\n` 与 `\"` 转义由脚本换 `{{Pn}}` 保护并容错还原（兼容 `{P1}`/`[P1]`/`[1]` 变体、自动剔除模型凭空多吐的 `{{Pn}}`/`[Pn]`）。标签数量校验豁免斜体 `{i}` 与停顿 `{w}/{nw}/{p}/{clear}` 的增减（`integrity`/`tlcheck` 同口径），但标签闭合嵌套结构、`{s}` 删除线、粗体 `{b}` 等其余标签与 `[变量]` 仍严格守恒；原文自带的假名昵称不会被 `tlcheck` 误报为假名残片。行数不齐自动二分拆小批重试，断网不二分。请求默认带 `reasoning_effort="none"` 关思考（不识别该参数的服务端自动去掉重试，故本地思考模型通常无需手动改配置）。`-g glossary.json` 不预替换原文，只在本批原文命中时把译名对照附在 system 末尾。本地 OpenAI 兼容端点（LM Studio，纯标准库 `urllib`）直接跑：
     `python scripts/translate/autotranslate.py translate "<tl_dir>" --api-url http://127.0.0.1:1234/v1/chat/completions --model <模型> -g glossary.json --workers 4`
@@ -260,10 +268,13 @@ python scripts/renpy-tools-cli.py tlcoverage <项目> -l schinese
 5. `centered` 过场独白属 say 系会进 tl，抽查几条确认即可。
 6. 图片烤字只能进游戏目验，**默认只记录不替换**（授权门见 [image_text_translation.md](image_text_translation.md)）。
 7. 只有 rpa/rpyc 的项目结合 §2.7 `strings.rpy` 收集情况判断（没收集到 ≠ 没文本）。
+8. **自定义子系统单独点名**（手机消息/电脑/社交动态/成就/图鉴数据表）：它们常绕过 `tl` 骨架。先查文本是否作为字面量传给可命名的函数（如 `new_message("...")`），再区分「每次重建列表」还是「`.append()` 写入持久历史」两种形态；若渲染前做大写化，字典查找需归一化。思路来源 `for-the-plot`（MIT）`references/custom-subsystems.md`。
 
 **给 screen 补 `_()` 的坑**：`text _("...")` 只保字面量 key；含插值的串（`"Day [totaldays]"`）补 `_()` 后还要**有对应 `strings` 条目**，否则 key 原样显示。`init python` 里写 `_()` 在语言设定**之前**求值等于没翻，必须在渲染处（screen 表达式）套 `_()`。
 
 最终交付判据 = 检查退出码 0 + 进游戏抽查主菜单/设置/存读档 + 上面步骤过完。
+
+**交付时如实告知的存档边界**：真实存档目录以运行时 `renpy.config.savedir` 为准（`game/saves` 常是打包附带的未用存档）；读档后，**存档里存下来的 `store` 变量与回退日志中的旧文本仍显示原文**，只有新渲染的对白走新译文；若汉化过程中改过 label 名或变量名，旧存档可能失效，尽量避免并提前提醒用户。若交付采用独立 `game/<lang>_patch/` 目录（见 [replace_text_hook.md](replace_text_hook.md) §6），说明删除该目录即可还原。
 
 ## 6. 图片 / 视频 / 字体的语言级资源覆盖
 
@@ -310,7 +321,7 @@ init python:
 ```
 
 - 纯文本替换不解析 `{}`/`[]`；多条规则**长的放前面**（短串先吃掉长串子串）。
-- 兜底顺序：oldnew strings（`translate <lang> strings:`）→ 额外提取 → `config.replace_text`。
+- 兜底顺序：oldnew strings（`translate <lang> strings:`）→ 额外提取 → `config.replace_text`；**无源码/长期维护**还可优先考虑官方 `config.say_menu_text_filter` 整句字典 + 独立 `game/<lang>_patch/` 目录（见 [replace_text_hook.md](replace_text_hook.md) §6）。
 - 第三方发行版用本钩子做机翻（无 `tl/`、载荷伪装音频）的识别与拆引流**保留钩子**见 [replace_text_hook.md](replace_text_hook.md)。
 
 ## 8. 目标语言不是中文时（i18n 速查）
@@ -320,7 +331,7 @@ init python:
 - `autotranslate.py translate <tl目录> --target-language japanese`（或环境变量 `RENPY_TRANSLATE_TARGET_LANGUAGE`；源语言 `--source-language`），语言展示名映射在 `scripts/shared/lang_names.py`。
 - 检查器 `-l` 传目标语言码；术语表脚本对任意语言对可用。
 - 拉丁/西里尔一般无需换字体；RTL（阿拉伯/希伯来语）Ren'Py 原生支持不完善，不向用户承诺。
-- `polish/` 的可疑行规则是**中文译文专用启发式**，非中文目标跳过中文规则筛行，别硬套。
+- 中文专用的语域/口语化判据非中文目标别硬套；非中文目标做润色或审稿时给 `polish` 传 `--lang <语言码或语言名>`，让 prompt 写明对应目标语。
 
 ### 8b 长度与膨胀（非中文目标才需要算）
 

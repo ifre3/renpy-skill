@@ -9,7 +9,7 @@
 | 文件 | 用途 | CLI |
 |------|------|-----|
 | `renpy-tools-cli.py` | renpy-tools 统一 CLI 入口。 | — |
-| `unrpyc.py` | unrpyc 反编译 —— 下载 unrpyc 源码后直接 import 反编译 Ren'Py 游戏 .rpyc 文件。 | — |
+| `unrpyc.py` | 反编译薄桥接：调用本机已装 rpycdec 或本地 unrpyc.py（不下载、不 import 第三方代码）。 | — |
 
 ## sdk/ — SDK 封装（需 Ren'Py SDK）
 
@@ -69,15 +69,9 @@
 | 文件 | 用途 | CLI |
 |------|------|-----|
 | `_say_parse.py` | tl 文件 say 条目解析共用模块（润色工具族的依赖）。 | — |
-| `audit_sample.py` | 译文人工抽样评分（筛行之外的「实测质量」）。 | `tlaudit` |
-| `direct_polish.py` | 无需 API 的直接润色：基于规则清洗中文翻译腔，不调大模型。 | — |
 | `extract_say.py` | 抽取 tl 目录全部 say 条目为 JSON（润色管线的第一步）。 | — |
-| `merge_polish.py` | 把 AI 润色稿（file:line -> 新译文）合并为 apply 格式批次 JSON。 | — |
-| `plan_batches.py` | 润色批次规划：切批 + 场景边界 + 提示词装上下文 + 批次账本。 | `polish` |
-| `review_fixes.py` | 改动行语义抽检单：从 fixes 里定向抽样，补结构守恒门的语义盲区。 | — |
-| `screen_quality.py` | 硬性质校筛行：外文残留 / 假名残片 / 半角标点 / 简繁混排 / U+FFFD 缺字 / 相似度漏翻。 | — |
-| `screen_suspicious.py` | 翻译腔可疑行筛选（局部润色档的"可疑行"定义）。 | — |
-| `trad_chars.py` | 繁体专用字表（简体译文里不应出现的字）。 | — |
+| `merge_polish.py` | 把模型给出的改动行 fixes JSON 补全锚点后转成 autotranslate.py apply 可吃的批次 JSON（不做二次标签拦截）。 | — |
+| `plan_batches.py` | 批次规划：按场景切连续剧本块（polish 润色 / review 审稿）并生成提示词（只写 -o 目录，不改 tl）。 | `polish` |
 
 ## names/ — 人名与术语表
 
@@ -125,10 +119,10 @@
 | `generic_terms.py` | 中文变体发现用的两张词表：英文泛称 + 汉语高频非人名词。 | — |
 | `lang_names.py` | Ren'Py 语言码 ↔ 英文展示名映射与默认语言（零依赖叶子模块，只放数据与纯函数）。 | — |
 | `namebox.py` | 名字栏（namebox）识别与字符串翻译查找的共享实现。 | — |
-| `polish_criteria.py` | 润色判据单一出处：封闭标签集 / 已否决做法 / 语用检查维度。 | — |
+| `polish_criteria.py` | 润色判据的唯一权威来源（已否决做法 + 语用维度三问）。 | — |
 | `rpa_index.py` | rpa_index.py — 读取 Ren'Py .rpa 归档的文件名清单（不做解包）。 | — |
 | `rpy_syntax.py` | Ren'Py 翻译文本的轻量解析工具。 | — |
-| `state_ledger.py` | 长流程状态账本（translate / polish / creation）的读写工具。 | — |
+| `state_ledger.py` | 长流程状态账本（translate / polish / review / creation）的读写工具。 | — |
 | `tool_registry.py` | 门面注册表：检查器元数据从各脚本自己的 CHECKER 读取，不再手写 TOOL_DESC。 | — |
 
 ## tests/ — 契约测试（unittest）
@@ -136,7 +130,6 @@
 | 文件 | 用途 | CLI |
 |------|------|-----|
 | `test_all_json.py` | `all --json` 契约：纯 JSON、五态定性、跳过与下一步。（测试） | — |
-| `test_audit_sample.py` | 人工抽样评分：分层抽样确定性与 MQM 汇总口径回归。（测试） | — |
 | `test_checker_contract.py` | 检查器契约层回归（shared/base_checker.py，2026-10-06 引入）。（测试） | — |
 | `test_checks_zoo.py` | checks/ 零覆盖检查器的契约回归（2026-10-05 补）。（测试） | — |
 | `test_cli_surface.py` | CLI 门面契约：每个子命令的 --help 都必须成功返回。（测试） | — |
@@ -144,7 +137,6 @@
 | `test_conventions.py` | 入口与仓库卫生契约（2026-11-23 补，落地 README 维护约定 #4 / #6 / #9）。（测试） | — |
 | `test_crash_risks.py` | check_crash_risks 检测器行为回归（此前 26KB 的最大检查器零测试覆盖）。（测试） | — |
 | `test_dialogue_tab.py` | dialogue.tab 交叉验证回归：官方对白清单 vs tl 块 id。（测试） | — |
-| `test_direct_polish.py` | direct_polish 安全规则回归：只改 text 段、结构段原样保留。（测试） | — |
 | `test_feedback.py` | feedback 通道回归：格式契约、隐私拦截、坏行可见、聚合口径。（测试） | — |
 | `test_fmtlint.py` | fmtlint（`checks/lint_rpy.py`）回归：钉住 2026-10-11 归位时修掉的三处误报。（测试） | — |
 | `test_fonts_i18n.py` | check_fonts / check_i18n / shared/rpa_index 契约回归。（测试） | — |
@@ -153,13 +145,10 @@
 | `test_lm_tools.py` | linear 组两个独立脚本的回归：lm_verify 的解析层 + lm_redirect_check 的判定口径。（测试） | — |
 | `test_namebox_shared.py` | shared/namebox.py 的名字栏识别与**引擎等价**的翻译查找（2026-10-18）。（测试） | — |
 | `test_names_glossary.py` | names/make_glossary.py 的人名取证：define + 颜色标签写法（2026-10-13）。（测试） | — |
-| `test_polish_batches.py` | plan_batches 回归：钉住三条硬约束（2026-10-11 Dissonance 0.14 实测）。（测试） | — |
+| `test_polish_batches.py` | polish 两条极简链（plan_batches + merge_polish + state_ledger）的契约测试。（测试） | — |
 | `test_renpy_tools.py` | test_renpy_tools.py — Ren'Py 翻译工具集单元测试（测试） | — |
 | `test_repo_consistency.py` | 仓库自洽性契约：文档说的必须等于代码里有的。（测试） | — |
-| `test_review_fixes.py` | review_fixes 回归：改动行语义抽检单 + prompt 语义方向护栏。（测试） | — |
 | `test_say_parse_contract.py` | say 条目解析器契约回归测试（原"新旧解析器差分验证"的可复现版本）。（测试） | — |
-| `test_screen_quality.py` | screen_quality.py 硬性质校筛行的契约与误报边界回归。（测试） | — |
-| `test_screen_suspicious.py` | screen_suspicious.py 翻译腔/书面腔规则评分与 CLI 契约回归。（测试） | — |
 | `test_sdk_compat.py` | SDK 适配层的回归：随 Ren'Py 8.6 变化的三处行为。（测试） | — |
 | `test_state_ledger.py` | 状态账本契约：原子写、幂等推进、结构体检、坏文件不静默。（测试） | — |
 | `test_tag_repair.py` | tag_repair 结构修复层回归测试。（测试） | — |

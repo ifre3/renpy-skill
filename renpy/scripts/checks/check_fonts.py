@@ -259,7 +259,7 @@ def check_glyphs(font_path: Path, sample: str):
 # 上面 check_glyphs 只抽查 CJK_LANGS 里的固定样张一句话，抓不到译文实际用到的
 # 次常用字（踉/跄/瘆…）——精简字体（SourceHanSansLite 等 subset）缺的恰恰是
 # 这些字，样张句永远覆盖不到。本节扫译文里实际出现的全部汉字 vs 字体 cmap。
-# 与 screen_quality 的「U+FFFD 缺字」互补：那是数据损坏（源文件里就是替换符），
+# 注：源文件本身出现 U+FFFD 替换符属编码数据损坏（可全文搜索 \ufffd 定位）；此处查的是
 # 这里是源文件正确、字体漏字形（玩家看到方框/XX），两类根因不同。
 CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
 BAK_SUFFIX = (".bak", ".bak.lmfix")

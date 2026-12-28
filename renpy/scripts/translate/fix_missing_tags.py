@@ -13,9 +13,12 @@ fix_missing_tags.py — 修复译文中丢失的 Ren'Py 文本标签
   Z. 无法自动修复                       — 生成 JSON 待人工处理
 
 用法:
-  python fix_missing_tags.py <tl_dir> --dry-run   # 预览
-  python fix_missing_tags.py <tl_dir> --apply      # 执行修复
-  python fix_missing_tags.py <tl_dir> --report manual_fixes.json
+  python fix_missing_tags.py <tl_dir>              # 默认 dry-run 预览
+  python fix_missing_tags.py <tl_dir> --apply      # 执行高置信修复
+  python fix_missing_tags.py <tl_dir> --overrides project_overrides.json
+
+注意：结构性标签损坏优先走 `tlcheck --fix --settle`（按原文还原结构）；
+本脚本只做 HTML/size/w/i/s 的高置信映射修补，不内置任何特定游戏的行号覆盖表。
 """
 
 import argparse
@@ -133,198 +136,7 @@ S_CONTENT_MAP = {
 # -- 人工覆盖表：(file, line) -> [(search, replace), ...] --
 # search/replace 针对 issue["cn"]（引号内内容）操作。
 # 每条均经人工审核，确定英文强调词在中文译文中的对应位置。
-MANUAL_OVERRIDES = {
-    # ── ch1.rpy ──
-    ("chapters\\ch1.rpy", 2797): [
-        ("看到", "{i}看到{/i}"),
-    ],
-    ("chapters\\ch1.rpy", 8287): [
-        ("糟糕透了", "糟糕{i}透{/i}了"),
-    ],
-    ("chapters\\ch1.rpy", 11287): [
-        ("在我家的睡衣派对", "在{i}我家{/i}的{i}睡衣派对{/i}"),
-    ],
-    ("chapters\\ch1.rpy", 11701): [
-        ("\u201c\u53eb\u9192\u201d", "{i}\u201c\u53eb\u9192\u201d{/i}"),
-    ],
-    ("chapters\\ch1.rpy", 18545): [
-        ("很难", "{i}很{/i}难"),
-    ],
-    ("chapters\\ch1.rpy", 19445): [
-        ("随时都可以", "{i}随时都可以{/i}"),
-        ("没必要", "没{i}必要{/i}"),
-    ],
-    ("chapters\\ch1.rpy", 21341): [
-        ("真的", "{i}真的{/i}"),
-    ],
-    ("chapters\\ch1.rpy", 21437): [
-        ("已经", "{i}已经{/i}"),
-    ],
-    ("chapters\\ch1.rpy", 24851): [
-        ("\u201c我们\u201d", "{i}\u201c我们\u201d{/i}"),
-    ],
-    # ── ch2.rpy ──
-    ("chapters\\ch2.rpy", 3763): [
-        ("现在，", "现在，{i}*咳咳*{/i}"),
-    ],
-    ("chapters\\ch2.rpy", 1843): [
-        ("不想", "不{i}想{/i}"),
-    ],
-    ("chapters\\ch2.rpy", 11749): [
-        ("还没", "{i}还没{/i}"),
-    ],
-    ("chapters\\ch2.rpy", 14353): [
-        ("会说出口", "{i}会{/i}说出口"),
-    ],
-    ("chapters\\ch2.rpy", 14965): [
-        ("上帝", "{s}上帝{/s}"),
-    ],
-    ("chapters\\ch2.rpy", 15061): [
-        ("上帝", "{s}上帝{/s}"),
-    ],
-    ("chapters\\ch2.rpy", 16609): [
-        ("理由", "{i}理由{/i}"),
-    ],
-    ("chapters\\ch2.rpy", 18499): [
-        ("唯一", "{i}唯一{/i}"),
-        ("某些原因", "{i}某些原因{/i}"),
-    ],
-    ("chapters\\ch2.rpy", 29185): [
-        ("很简单", "{i}很简单{/i}"),
-    ],
-    # ── ch3.rpy ──
-    ("chapters\\ch3.rpy", 2947): [
-        ("看起来", "{i}看起来{/i}"),
-    ],
-    # ── hina.rpy (547 已手动修复，跳过) ──
-    ("events\\hina.rpy", 391): [
-        ("\u201c那件事\u201d", "{i}\u201c那件事\u201d{/i}"),
-    ],
-    ("events\\hina.rpy", 2989): [
-        ("有人", "{i}有人{/i}"),
-    ],
-    ("events\\hina.rpy", 3445): [
-        ("可能", "{i}可能{/i}"),
-    ],
-    ("events\\hina.rpy", 4423): [
-        ("确实", "{i}确实{/i}"),
-    ],
-    # ── ikari.rpy ──
-    ("events\\ikari.rpy", 2197): [
-        ("正是我", "正是{i}我{/i}"),
-    ],
-    ("events\\ikari.rpy", 4357): [
-        ("我自己", "{i}我自己{/i}"),
-    ],
-    # ── kurumi.rpy ──
-    ("events\\kurumi.rpy", 1495): [
-        ("到底", "{i}到底{/i}"),
-    ],
-    ("events\\kurumi.rpy", 3181): [
-        ("\u201c意外\u201d", "{i}\u201c意外\u201d{/i}"),
-    ],
-    ("events\\kurumi.rpy", 3619): [
-        ("一定是", "{i}一定{/i}是"),
-    ],
-    ("events\\kurumi.rpy", 4207): [
-        ("如此", "{i}如此{/i}"),
-    ],
-    ("events\\kurumi.rpy", 5071): [
-        ("被电击", "{i}真的{/i}被电击"),
-    ],
-    ("events\\kurumi.rpy", 5137): [
-        ("真的", "{i}真的{/i}"),
-    ],
-    ("events\\kurumi.rpy", 5383): [
-        ("真的在家", "{i}真的{/i}在家"),
-    ],
-    ("events\\kurumi.rpy", 6031): [
-        ("一些", "{i}一些{/i}"),
-    ],
-    # ── nami.rpy ──
-    ("events\\nami.rpy", 727): [
-        ("为她提供服务", "{i}为她提供服务{/i}"),
-    ],
-    ("events\\nami.rpy", 763): [
-        ("觉得", "{i}觉得{/i}"),
-    ],
-    ("events\\nami.rpy", 3625): [
-        ("不太适合工作环境", "{i}*咳咳* 不太适合工作环境。{/i}"),
-    ],
-    ("events\\nami.rpy", 7555): [
-        ("真正的", "{i}真正的{/i}"),
-    ],
-    # ── teacher.rpy ──
-    ("events\\teacher.rpy", 421): [
-        ("一点", "{i}一点{/i}"),
-    ],
-    ("events\\teacher.rpy", 847): [
-        ("理所当然", "{i}理所当然{/i}"),
-    ],
-    ("events\\teacher.rpy", 1933): [
-        ("让我看到了", "让{s}全世界{/s}我看到了"),
-    ],
-    ("events\\teacher.rpy", 2287): [
-        ("相信我", "相信{i}我{/i}"),
-    ],
-    ("events\\teacher.rpy", 3535): [
-        ("{i}守规矩{/i}", "{s}守规矩{/s}"),
-    ],
-    # ── tomori.rpy ──
-    ("events\\tomori.rpy", 1903): [
-        ("之前", "{i}之前{/i}"),
-    ],
-    ("events\\tomori.rpy", 2719): [
-        ("还是", "{i}还是{/i}"),
-    ],
-    ("events\\tomori.rpy", 3121): [
-        ("\u201c牛奶\u201d", "{i}\u201c牛奶\u201d{/i}"),
-    ],
-    ("events\\tomori.rpy", 3163): [
-        ("灯里的", "{i}灯里的{/i}"),
-    ],
-    ("events\\tomori.rpy", 3223): [
-        ("老天", "{s}老天{/s}"),
-    ],
-    ("events\\tomori.rpy", 3277): [
-        ("获得想要的", "获得想要的{i}机会{/i}"),
-    ],
-    ("events\\tomori.rpy", 3289): [
-        ("自己的", "{i}自己的{/i}"),
-    ],
-    ("events\\tomori.rpy", 3373): [
-        ("一直", "{i}一直{/i}"),
-    ],
-    ("events\\tomori.rpy", 3379): [
-        ("广告拦截器", "{i}广告拦截器{/i}"),
-    ],
-    ("events\\tomori.rpy", 3523): [
-        ("些什么", "{i}些什么{/i}"),
-    ],
-    ("events\\tomori.rpy", 9187): [
-        ("是我", "是{i}我{/i}"),
-    ],
-    ("events\\tomori.rpy", 9253): [
-        ("重复", "{i}重复{/i}"),
-    ],
-    ("events\\tomori.rpy", 9277): [
-        ("在我已经给了她额外的30分钟之后", "{i}在我已经给了她额外的30分钟之后{/i}"),
-    ],
-    ("events\\tomori.rpy", 9307): [
-        ("这么晚", "{i}这么晚{/i}"),
-    ],
-    ("events\\tomori.rpy", 13207): [
-        ("实在", "{i}实在{/i}"),
-    ],
-    # ── yokubo.rpy ──
-    ("events\\yokubo.rpy", 4777): [
-        ("可能", "{i}可能{/i}"),
-    ],
-    # ── yui.rpy ──
-    ("events\\yui.rpy", 409): [
-        ("是你", "是{i}你{/i}"),
-    ],
-}
+MANUAL_OVERRIDES = {}  # 仅为兼容旧引用保留空表；项目覆盖表由 --overrides JSON 提供，不内置特定游戏行号
 
 
 def extract_tag_issues(lines, filepath, relpath):
@@ -370,18 +182,45 @@ def extract_tag_issues(lines, filepath, relpath):
     return issues
 
 
-def classify_and_fix(issue):
+def load_overrides(path):
+    """从外部 JSON 读取项目专属覆盖表（可选，绝不内置特定游戏行号）。
+
+    JSON 格式：{"<相对路径>:<行号>": [["查找片段", "替换片段"], ...]}。
+    路径分隔符统一归一为 `/`，兼容 Windows 与 POSIX 生成的清单。
+    """
+    with open(path, "r", encoding="utf-8") as f:
+        raw = json.load(f)
+    if not isinstance(raw, dict):
+        raise ValueError("overrides JSON 顶层必须是对象：{\"相对路径:行号\": [[查找, 替换]]}")
+    result = {}
+    for k, pairs in raw.items():
+        rel, sep, lineno = str(k).rpartition(":")
+        if not sep or not lineno.strip().isdigit() or not isinstance(pairs, list):
+            raise ValueError(f"非法覆盖表键或值: {k!r}（应为 \"文件:行号\": [[查找, 替换]]）")
+        pairs_out = []
+        for pair in pairs:
+            if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(x, str) for x in pair):
+                raise ValueError(f"非法替换对: {k!r} -> {pair!r}")
+            pairs_out.append((pair[0], pair[1]))
+        rel_norm = rel.replace("\\", "/")
+        result[(rel_norm, int(lineno.strip()))] = pairs_out
+    return result
+
+
+def classify_and_fix(issue, overrides=None):
     """对单个问题分类并尝试修复，返回 (category, new_cn, confidence)"""
     cn = issue["cn"]
     en = issue["en"]
     missing = issue["missing_tags"]
+    if overrides is None:
+        overrides = MANUAL_OVERRIDES
 
-    # F: 人工覆盖表（优先检查，处理标签类型错误等特殊情况）
-    key = (issue["file"], issue["line"])
-    if key in MANUAL_OVERRIDES:
+    # F: 外部人工覆盖表（优先检查，处理标签类型错误等特殊情况；键统一用正斜杠路径）
+    key = (issue["file"].replace("\\", "/"), issue["line"])
+    if key in overrides:
         new_cn = cn
         ok = True
-        for search, replace in MANUAL_OVERRIDES[key]:
+        for search, replace in overrides[key]:
             if search in new_cn:
                 new_cn = new_cn.replace(search, replace, 1)
             else:
@@ -450,13 +289,13 @@ def classify_and_fix(issue):
     return "Z_manual", cn, "low"
 
 
-def apply_fixes(issues, tl_dir, dry_run=False):
+def apply_fixes(issues, tl_dir, dry_run=False, overrides=None):
     """应用修复"""
     fixes_applied = []
     manual_needed = []
 
     for issue in issues:
-        category, new_cn, confidence = classify_and_fix(issue)
+        category, new_cn, confidence = classify_and_fix(issue, overrides=overrides)
 
         if category == "Z_manual":
             manual_needed.append(issue)
@@ -514,12 +353,23 @@ def main():
     parser.add_argument("--dry-run", "-n", action="store_true", help="预览模式")
     parser.add_argument("--apply", action="store_true", help="执行修复")
     parser.add_argument(
-        "--report", default="manual_fixes.json", help="人工修复清单输出路径"
+        "--report", default=None,
+        help="人工修复清单输出路径（默认落 <游戏根>/.cache/fixtags_manual.json，不进 tl 目录）",
+    )
+    parser.add_argument(
+        "--overrides", default=None,
+        help="可选外部覆盖表 JSON：{\"相对文件:行号\": [[查找, 替换], ...]}",
     )
     args = parser.parse_args()
 
     tl_dir = os.path.abspath(args.tl_dir)
     dry_run = args.dry_run or not args.apply
+    overrides = None
+    if args.overrides:
+        try:
+            overrides = load_overrides(args.overrides)
+        except (OSError, ValueError, json.JSONDecodeError) as e:
+            parser.error(f"--overrides 读取失败: {e}")
 
     print(f"扫描目录: {tl_dir}")
     if dry_run:
@@ -546,7 +396,7 @@ def main():
     print(f"发现标签问题: {len(all_issues)} 条")
 
     # 分类修复
-    fixes_applied, manual_needed = apply_fixes(all_issues, tl_dir, dry_run)
+    fixes_applied, manual_needed = apply_fixes(all_issues, tl_dir, dry_run, overrides=overrides)
 
     # 输出统计
     by_cat = {}
@@ -583,7 +433,17 @@ def main():
                     "w_positions": issue["w_positions"],
                 }
             )
-        report_path = os.path.join(os.path.dirname(tl_dir), args.report)
+        if args.report is None:
+            parent = os.path.dirname(tl_dir)
+            game_root = os.path.dirname(parent) if os.path.basename(parent) == "tl" else tl_dir
+            report_path = os.path.join(game_root, ".cache", "fixtags_manual.json")
+        else:
+            report_path = (
+                args.report if os.path.isabs(args.report)
+                else os.path.join(os.path.dirname(tl_dir), args.report)
+            )
+        report_dir = os.path.dirname(os.path.abspath(report_path))
+        os.makedirs(report_dir, exist_ok=True)
         with open(report_path, "w", encoding="utf-8") as f:
             json.dump(manual_data, f, ensure_ascii=False, indent=2)
         print(f"\n  人工修复清单: {report_path}")

@@ -5,7 +5,7 @@
 
     python extract_say.py <tl目录> -o entries.json
 
-输出条目结构见 _say_parse.py；可直接作为 screen_suspicious / merge_polish 的输入。
+输出条目结构见 _say_parse.py；可直接作为 plan_batches.py --pool 和 merge_polish.py --pool 的输入（plan_batches 也可直接传 --tl）。
 """
 import argparse
 import io

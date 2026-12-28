@@ -16,6 +16,43 @@
 | Ren'Py 官方文档 / CHANGELOG / GitHub | 引擎能力边界与 8.x 新特性（如 SL2、新的持久化行为） | 每次 8.x 更新发布后 |
 | VNDB / vndb 引擎标签 | 用 Ren'Py 的发行版分布（验证某做法是否普遍） | 低频 |
 
+### 一·补、快速找同类工具 / skill 的信息源（2026-12-27 实测可用性）
+
+> 原则：**先搜后写，只读候选文档/元数据，不急着 clone 或安装**。Ren'Py 属于小众垂直领域，通用语义技能商店效果差，优先下面实测能出结果的渠道。
+
+| 渠道 | 命令 / 用法 | 2026-12-27 实测结果与适用场景 |
+|------|-------------|------------------------------|
+| WorkBuddy 内置技能/插件市场 | `search_and_install_skills(action='search')`；`search_plugins(type='connector')` | 搜 `Ren'Py`/`游戏翻译`/`AiNiee` 均 **0 个相关结果**（连接器返回无关金融/设计类）。通用办公/编程技能可先查，Ren'Py 垂直领域别指望它 |
+| **skills.sh 公开搜索 API（首选）** | `https://www.skills.sh/api/search?q=renpy&limit=8` | **直接可用、JSON 返回**（含 `source` 仓库、`installs` 安装量），一搜就拿到 `ly1ng114/renpy-localization-skill`、`banjtheman/renpy_mcp_server` 等真实同类 skill |
+| **GitHub 仓库/代码搜索 + WebSearch（找工具首选）** | `https://api.github.com/search/repositories?q=renpy+localization&sort=updated` 或 WebSearch `RenPy translation skill github`；命中后用 `/repos/<owner>/<repo>` 与 `/git/trees/<branch>?recursive=1` 只读看 star、license、pushed_at 和文件清单 | **找开源工具与 skill 最准、元数据最全**；先看许可证（无 license 的仓库只读思路、不抄代码）与最近提交日期，再决定要不要细读 README |
+| skillmd / cultofclaude / claudepluginhub 聚合站 | WebSearch 带 `site:skillmd.com renpy` 或直接搜关键词 | 不 clone 仓库就能在线预览 `SKILL.md` 全文与目录结构（如能看到 `neavo/renpy` 的完整方法论）；适合 2 分钟判断值不值得借鉴 |
+| 本机 `find-skills` 技能里的其他注册表 | `D:\workplace\常用skill\find-skills\SKILL.md` 列了 SkillHub / SkillsMP / ClawHub / skill-cn | **对 `renpy` 实测表现差**：SkillHub 语义搜索回退成热榜（电子印章、防骗等无关结果）；SkillsMP 裸 urllib 请求返回 403；ClawHub 与 skill-cn `count=0`。只有找不到时才换英文泛词再试它们 |
+| **本机已有 skill 目录（防重复造轮子）** | `D:\workplace\renpy-8.5.3-sdk\skills\`（`renpy-development-skill-cn-master`、`renpy-translate`、`renpy-text2script`、`renpy-reply`）；`C:\Users\Administrator\.workbuddy\skills\`（`renpy-linear-gate`、`vndb-dataset-pipeline`、`github-reuse` 等） | **本机已经躺着同类资产**：`renpy-translate` 来自 `libudu/renpy-skills`（纯提示词翻译 + `翻译结果.md` 术语记忆）；`renpy-linear-gate` 与本仓库 `linear lint` 场景重叠；找轮子前先 `ls` 这些目录。另有 `D:\workplace\renpy++`（本地旧 GUI 工具项目）和 `github-reuse` 技能（专管 GitHub 找轮子→审许可证→验证适配流程） |
+
+#### 速览 GitHub 众多项目与源码：本机可用工具链（2026-12-27 实测）
+
+| 工具 / 服务 | 本机实测 | 适合做什么 |
+|---|---|---|
+| **GitHub REST API + Python urllib（当前唯一稳定通道）** | `/search/repositories`、`/repos/{owner}/{repo}`、`/git/trees/{branch}?recursive=1`、`/contents/{path}` 全通（无需 token，匿名 60 次/小时；search 另有 10 次/分限流） | **一次拉回几十个候选的 star/许可证/最近提交，再用递归目录树压缩成一张表定位实现文件**；目录树看 `truncated` 字段，读文件优先 `contents` 接口解 base64（`raw.githubusercontent.com` 被挡时的兜底） |
+| `gh` CLI | **当前环境未安装**（常见安装路径均无）；`github-reuse` 技能里 2026-09 环境记录有 gh 2.96.0 且 `gh search code` 可用，环境不同 | 若装了 `gh` 且已登录，`gh search repos` / `gh search code` / `gh api --jq` 是最顺手的一行式入口；无 token 时 GitHub 的 `/search/code` 返回 401，所以 `gh search code` 需登录 |
+| grep.app | `https://grep.app/api/search?q=...` 被 Vercel Security Checkpoint 挡（返回 HTML 校验页） | 跨仓库搜代码思路不错，但当前网络不可用 |
+| DeepWiki | 直连 `deepwiki.com` 返回 429；WebFetch 只能拿到 JS 导航壳 | 暂不作为稳定证据源 |
+| 本机 `codegraph` 技能 | 已安装（`D:\workplace\常用skill\编程\codegraph`） | 适合**单个已 clone 仓库**的结构/符号/热点速览，不是跨仓库发现工具 |
+
+**现成速览配方（不用写新脚本，Python 内联跑一次即可）**：
+1. `/search/repositories?q=<能力> in:name,description&sort=stars&per_page=15`（**不要用 `in:readme`**，会被 awesome 列表污染；可跑 2–3 个近义.query 合并去重）。
+2. 对前 10–14 个候选拉取 `/git/trees/{default_branch}?recursive=1`，按 `SKILL.md|PLAYBOOK|coverage|glossary|patch|save|font|audit|extract` 等关键词过滤关键文件，打印「★ / 许可证 / pushed_at / 文件数 / 关键文件」一张表。
+3. 只对表里 2–4 个高信号仓库读 `README.md` 与 1–2 个核心文档/函数骨架（`/contents/{path}` 解 base64），**把思路记成文档配方，不整包 clone、不复制受限源码**。
+
+**本次搜到的同类开源 skill 及可借鉴点（只借思路与 MIT 配方，不整包引入）**：
+
+| 项目 | 许可证 / 热度（2026-12-27） | 值得借鉴的思路（需用才读对应 reference，不预写脚本） |
+|------|----------------------------|------------------------------------------------------|
+| `Waiyakorn1879/for-the-plot` | MIT，~11★，2026-12 仍活跃 | 纯 stdlib 小脚本 + 文档配方路线；`game/<lang>_patch/` 即插即用补丁目录（游戏更新后按英文原文键仍可命中、无需 SDK、卸载=删目录，契合非破坏交付）；`custom-subsystems.md` 专查手机消息/成就/数据表等提取盲区（对应本 skill `tlcoverage`/`payloadscan`）；按角色建立语气档案（speaker profile） |
+| `S0ra233/Game-translation-skill` | MIT，~4★，2026-12 活跃 | 多引擎统一后端 + read-back 验证思路；Ren'Py 部分在 `game_translation/engines/renpy/`，只作交叉核对参考，**不引入它的多引擎框架** |
+| `ly1ng114/renpy-localization-skill` | **无 LICENSE（默认保留所有权利）**，~0★ | 仅可读 `SKILL.md`/文档参考思路：动态/持久化字符串审计、存档兼容性（改 label/变量名会导致旧存档失效，这点可写进交付提醒）；**禁止复制其脚本代码** |
+| `banjtheman/renpy_mcp_server` | MIT，71★，作者已发布 Skill 版并附 `docs/MIGRATING_TO_SKILL.md` | **社区实证「MCP 重服务 → 轻 skill 直接改 `.rpy` + 小 helper」是降维护方向**：其迁移文档明确 skill 不再需要常驻 MCP server，AI 直接编辑工作区 `.rpy`、用 helper 跑 lint/build，与本 skill「少维护、薄工具」方向一致 |
+
 ## 二、已验证经验账（按入库时间倒序）
 
 > 每条约格式：经验 — 来源 — 验证方式 — 入库日期。
@@ -92,8 +129,9 @@
 
 | 工具 | 形态 | 定位 | 维护状态 | 与 skill 的关系 |
 |------|------|------|----------|----------------|
-| unrpyc（CensoredUsername） | CLI（Py3/Py2 双分支） | .rpyc 反编译标准 | 活跃（2026-07 文档更新） | skill 首选仓库外 `renpy-script-decompile` 技能；内置 `unrpyc.py` 仅兜底（会下载执行第三方代码） |
-| rpycdec（cnfatal） | PyPI 包 | .rpyc/.rpymc 反编译 | 活跃（0.2.0 2026-09） | 备选反编译；纯 Python 依赖 |
+| unrpyc（CensoredUsername） | CLI（Py3/Py2 双分支） | .rpyc 反编译标准（含反混淆与 -t 高级参数） | 活跃（2026-07 文档更新） | skill 首选仓库外 `renpy-script-decompile` 技能或本机已装 unrpyc；内置 `unrpyc.py` 自 2026-12-27 改为**不下载**的本地子进程薄桥接（2026-12-27 核查） |
+| rpycdec（cnfatal） | PyPI 包 | .rpyc/.rpymc 反编译、RPA/APK、存档 JSON、翻译提取 | 0.2.0（2026-09-20，MIT） | 解包/反编译/存档首选外部黑盒（`pipx` 隔离装，附假 renpy/store 包）；#15 作者回复 v0.2.0 已修，extract-translate 有 Open #16 慎作模板源；**主分支子命令已改为 `rpyc decompile` 等，与 PyPI 0.2.0 不同，先 `--help`**（2026-12-27 核查） |
+| LinguaGacha（neavo） | 桌面 app + 官方无人值守 CLI（`cli.exe translate` / `run`） | 翻译特化 AGENT；原生直读完整 RenPy 目录、自动附字体、可交独立 `tl` 包或覆盖式包 | v0.155.0（2026-12-25） | **源码保留所有权利、禁止集成/修改/分发/二次开发** → 只准用户自装后当外部黑盒命令调用，禁 vendor/仿写；发布译作须显著署名；CLI 默认选第一项（覆盖式包）且准备阶段会改输入目录，须跑副本或用 `run -p` 明确指定独立 tl 包；验收看 rc=0 + `finished.status="done"`（[README](https://github.com/neavo/LinguaGacha) · [CLIMode](https://github.com/neavo/LinguaGacha/wiki/CLIMode) · [RenPy 指南](https://github.com/neavo/LinguaGacha/wiki/BestPracticeForRenPy)，2026-12-27 核查） |
 | unrpyc-pure（asakura-minami） | npm / 浏览器 | 反编译 + 生成翻译模板 + 解 rpa | 2026-03（1.1.0） | 跨语言参考；`--gen-translate text chinese` 思路与 skill translate 同构 |
 | AiNiee（NEKOparapa） | GUI，6.4k★ | AI 翻译全流程（术语表/思维链/润色/增量） | 2026-10-26 仍在更新（7.x） | 术语表三栏格式（原文\|译文\|备注）已对齐；**其「renpy 变量消失」修复是 skill tl_check 可借鉴的检查维度** |
 | AiNiee-Next（ShadowLoveElysia） | TUI/CLI，文件夹监听全自动 | 系列作品增量术语 + 防剧透术语注入 | 2026-05 | 与 skill「AI 无人工补位」同思路的社区实现 |

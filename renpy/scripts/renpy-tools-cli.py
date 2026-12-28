@@ -266,7 +266,7 @@ def _generic_json_args(cmd, child_args):
     """`--json` 由门面接管还是原样透传。
 
     返回去掉 --json 的参数列表 → 门面接管；返回 None → 子命令自己认 --json
-    （linear 是 flag 型；charname/payloadscan/tlaudit 后面跟了路径才是原生导出）。
+    （linear 是 flag 型；charname/payloadscan 后面跟了路径才是原生导出）。
     """
     if cmd in REG.NATIVE_JSON_FLAG:
         return None

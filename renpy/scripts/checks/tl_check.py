@@ -107,7 +107,7 @@ except ImportError:  # 独立拷贝运行时退化为内置实现
     replace_literal_content = None
     _is_optional_text_tag = None
 # 免检白名单 / 「保留原文」判据的单一出处：shared/allowlist.py
-# （names/make_glossary、polish/screen_quality、polish/plan_batches 共用同一份实现）
+# （names/make_glossary 与翻译残留检查共用同一份实现）
 try:
     import allowlist as _allowlist
 except ImportError:  # 独立拷贝运行时降级：本文件内置最小实现兜底

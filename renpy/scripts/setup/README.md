@@ -1,6 +1,6 @@
 # setup/ — 项目适配与打包环境（写入类）
 
-> **要点已内联到 [../README.md](../README.md)「setup/ — 写入类工具」一节**，本文件只留脚本清单。
+> 本组多为「AI 顺手调用的适配小工具」（`--apply` 才落盘 + 首次 `.bak`），全局安全网见 [../README.md](../README.md)，全量清单见 [../INDEX.md](../INDEX.md)。
 
 | 脚本 | 用途 |
 |------|------|
@@ -16,4 +16,4 @@
 
 `patch_android_tablet.py` / `urm_install.py` 有契约测试（`tests/test_sdk_compat.py`、
 `tests/test_urm_install.py`）；其余脚本的安全网是「默认试运行 + `--apply` 落盘 + 首次 `.bak`」，
-改动后请按 [../README.md](../README.md) 的**试运行 / 落盘 / 回滚三连**验证。
+改动后请做**试运行（核对清单）→ `--apply` 落盘（确认 `.bak`）→ 用 `.bak` 回滚后再试运行**三连验证。

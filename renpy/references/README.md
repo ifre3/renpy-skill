@@ -15,7 +15,7 @@
 | 文件 | 什么时候读 / 内容 |
 |------|------------------|
 | [tl_check.md](tl_check.md) | `tl_check.py` / `tlcheck` 的三级分级（崩溃/显示/提示）、`--fix`、`--score` MQM 与 `--lang-ratio` 分级细则唯一出处 |
-| [translation_polish.md](translation_polish.md) | 译文润色策略：默认策略一与低扰动/零 API 选路、剧本块审稿与回填安全、长跑账本与复位节拍、语用与专名批修、抽检与控制样本 |
+| [translation_polish.md](translation_polish.md) | 润色与审稿两条极简链：按场景剧本块切批、润色判据与原文对照审稿、统一 autotranslate 回填、统一 state 账本与高频盲区经验 |
 | [namebox_translation.md](namebox_translation.md) | 角色名字栏三类说话人机制与全串精确匹配、`Character("Name")` 漏译修复 |
 | [image_text_translation.md](image_text_translation.md) | 图片烧录文字：默认只读盘点的授权门、`image_text.py` 工作流、检测判据与外部工具边界 |
 
@@ -50,7 +50,7 @@
 |------|------------------|
 | [debugging.md](debugging.md) | 崩溃 traceback/log 位置、开发期调试追踪与发布版容错配置（debugging 速查） |
 | [sdk_config.md](sdk_config.md) | SDK 路径与配置、CLI 速查、7.x 旧引擎就地验证与 `old-game/`、8.6 行为差异 |
-| [tools_boundaries.md](tools_boundaries.md) | 各工具通用度分级、写操作风险表与引擎版本适用边界 |
+| [tools_boundaries.md](tools_boundaries.md) | 小工具 vs 重工作流定位分层、通用度与写入/下载边界、外部工具接入策略与引擎版本经验 |
 | [community_playbook.md](community_playbook.md) | 社区经验学习台账：已验证渠道、经验收录判据与防过时机制 |
 
 ---

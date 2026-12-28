@@ -2,7 +2,7 @@
 
 > 原则：**不重写这些工具的功能**。它们是成熟的开源工程（反编译器几千行、存档签名有硬门槛），
 > AI 的职责是判断场景 → 调度正确工具 → 处理工具输出。
-> 本地工具缺失时先 `pip install`（装到隔离环境），不要现写解析脚本。
+> 本地工具缺失时先告知用户，经同意用 `pipx` / 独立 venv 安装（不要装进真实引擎 Python 环境），不要现写解析脚本。
 
 ## 本地工具优先（renpy-tools 工具包，已内置本 skill：`scripts/`）
 
@@ -35,9 +35,9 @@ python "$TOOLS/renpy-tools-cli.py" charname <项目路径> -l schinese
 
 | 工具 | 能力 | 安装 |
 |------|------|------|
-| **rpycdec**（首选，一个顶五个） | rpyc 反编译、RPA 解包/打包、APK 提取游戏、存档↔JSON（含重签名）、翻译提取 | `pip install rpycdec`（Python ≥3.10，支持 7.x/8.x；⚠️ 8.4+ 编译的 .rpyc 有解析失败报告 cnfatal/rpycdec#15，失败回退 unrpyc 或 renpy-script-decompile 技能） |
-| **unrpa** | 仅 RPA 解包（老牌、简单场景够用；⚠️ 新游戏 RPA-3.0 档案可能解析失败，见 Lattyware/unrpa#50） | `pip install unrpa` |
-| **unrpyc** | 仅 rpyc 反编译（经典，兼容到 Ren'Py 6） | GitHub: CensoredUsername/unrpyc |
+| **rpycdec**（首选，一个顶五个） | rpyc 反编译、RPA 解包/打包、APK 提取游戏、存档↔JSON（含重签名）、翻译提取 | `pipx install rpycdec==0.2.0`（隔离安装，假 renpy/store 包不能污染真实引擎环境）。2026-12-27 核查：#15 作者已回复在 v0.2.0 修复并纳入 8.4.1/8.5.3 回归语料；但注意主分支 README 子命令已改为 `rpyc decompile` 等新结构，与本 PyPI 版不同，**调用前先跑 `rpycdec --help`**；仍失败回退 unrpyc 或 renpy-script-decompile 技能 |
+| **unrpyc** | 仅 rpyc 反编译（经典，兼容到 Ren'Py 6；高级反混淆/翻译替换仍靠它） | GitHub: CensoredUsername/unrpyc（自备本地源码直接跑 `unrpyc.py`；本 skill 的 `unrpyc` 子命令只是不下载的薄桥接） |
+| **unrpa** | 仅 RPA 解包（老牌，非首选；RPA 解包优先直接用 `rpycdec unrpa`） | `pipx install unrpa`（PyPI 2.3.0 停在 2019 年且 GPLv3，RPA-3.0 兼容性见 Lattyware/unrpa#50） |
 | **rpa-toolkit** | .rpa/.rpi 解包 + .rpyc/.rpymc 反编译（rpatool 停更后的现代替代） | GitHub: regiellis/rpa-toolkit |
 | **Universal Ren'Py Mod (URM)** | 通用游戏内 Mod：变量查找/修改/冻结/监控、场景查找与重放、**查看并选择隐藏/锁定选项**、路径 / if 语句检测、存档管理（重命名/移动/删除）、**任意角色显示名重命名**、文本框自定义、quickmenu 自定义 | 0x52.dev（官方）https://0x52.dev/mods/Universal-Ren-Py-Mod-1000，v2.6.2 / 1.1 MB，**要求引擎 ≥6.99.14**；下载 Mod 文件放进游戏 `game/` 目录，不动原游戏文件（官方设计约定：删除即完全还原） |
 | **Universal Ren'Py Walkthrough**（BCassO） | **攻略 mod**（不是上面的 Mod）：Alt+W 面板自动显示每个选项的后果与跳转、AST 深度分析、菜单智能识别、变量实时追踪、编译后游戏可用、游戏内自动更新 | 本机留档 `cache/Universal-RenPy-Walkthrough/`（GitHub: BCassO/universal-renpy-walkthrough，要求引擎 ≥6.99.14）；投放式：把 `__urw/` 文件夹拷进游戏 `game/` 目录，不动原游戏文件 |
@@ -48,27 +48,27 @@ python "$TOOLS/renpy-tools-cli.py" charname <项目路径> -l schinese
 
 ## 场景 → 命令速查（rpycdec）
 
+以下按 **PyPI 0.2.0** 语法（2026-12-27 核对官方 PyPI README）；若装的是 GitHub 主分支源码，子命令层级已改（PyPI 的 `decompile` / `unrpa` 在主分支变为 `rpyc decompile` / `rpa unpack` 等），具体跑 `rpycdec --help` 看，不要照抄：
+
 ```bash
-pip install rpycdec
+pipx install rpycdec==0.2.0   # 隔离环境安装，避免它附带的假 renpy/store 包与真实引擎冲突
 
-# 反编译整个游戏（rpyc → rpy）
-rpycdec decompile /path/to/game/ -o out/
-
-# 解包 RPA
+# 解包 RPA（源归档只读；不加 -o 才写当前目录，建议显式给 -o 输出目录）
 rpycdec unrpa archive.rpa -o out/
-rpycdec unrpa archive.rpa -s .rpy          # 只抽脚本
+rpycdec unrpa archive.rpa -o out_scripts -s .rpy   # 只抽 .rpy（实测 2.8GB RPA-3.0 归档抽 123 个 rpy 仅数秒）
 
-# 从 APK 提取游戏
+# 反编译：优先走本 skill 薄桥接（默认跳过已有同名 .rpy，并默认跳过 game/tl、cache、saves 子目录）
+python scripts/unrpyc.py <项目目录> --status
+python scripts/unrpyc.py <项目目录> --rpycdec /path/to/rpycdec   # 或 pipx 装好后在 PATH 中自动发现
+# 直接调 rpycdec（不加 -o 写到各源文件旁边；加 -o 保留相对目录树；扫描整个 game 时它连 tl/*.rpyc 也会反编译）
+rpycdec decompile /path/to/game/ -o out_decomp/
+
+# 从 APK 提取游戏 / 存档编辑（extract 出目录后改 JSON，再 restore 重签名）
 rpycdec extract-game game.apk -o out/
-
-# 存档编辑（核心链路，含重签名）
-rpycdec save info slot1-1-save.save        # 看存档结构
-rpycdec save extract slot1-1-save.save     # → JSON
-# ... 编辑 JSON 里的变量（通常在 store 命名空间下）...
-rpycdec save restore slot1-1-save.save     # JSON → .save 并重签名
-
-# 提取翻译到 tl/ 目录
-rpycdec extract-translate /path/to/game/ -l chinese
+rpycdec save info slot1-1-save.save
+rpycdec save extract slot1-1-save.save ./save_edit
+# ... 编辑 ./save_edit 里的变量（通常在 store 命名空间下）...
+rpycdec save restore ./save_edit ./slot1-1-fixed.save
 ```
 
 ⚠️ rpyc/rpa/save 内部是 Python pickle，只处理可信来源的文件。
