@@ -135,8 +135,8 @@ class TestCheckerRegistryMetadata(unittest.TestCase):
         """requires_tl=True 的检查器，缺 tl 目录时输出必须与「有 tl 目录」不同。
 
         判据是**差异**而非退出码：历史集合是从门面的 NEEDS_TL_DIR 继承来的，
-        而其中 `button` 实测在无 tl 时也能报（WARN 级"按钮文本未被 translate
-        strings 捕获"是源码层判断，不读 tl）——所以它在语义上**不**依赖 tl。
+        而其中 `missing`（原 button）实测在无 tl 时也能报（源码层判断，不读 tl）
+        ——所以它在语义上**不**依赖 tl。
         逐个实跑对比有无 tl 的输出：完全一致 = 声明错了。
         """
         need = [n for n in REG.ALL_GROUP if REG.requires_tl(n)]
@@ -144,8 +144,8 @@ class TestCheckerRegistryMetadata(unittest.TestCase):
             sorted(need),
             sorted(["charname", "integrity", "duplicate", "untranslated",
                     "tlcheck", "fmtlint", "tlcoverage", "termlock"]),
-            "requires_tl 集合变了。button 已从名单移出（实测不依赖 tl 目录，"
-            "见 test_button_checker_does_not_require_tl）；fmtlint 于 2026-10-11 "
+            "requires_tl 集合变了。missing（原 button/ui/misuse/func）不依赖 tl 目录；"
+            "fmtlint 于 2026-10-11 "
             "加入（实测无 tl 目录时输出与有 tl 时不同）；termlock 于 2026-12-07 "
                     "加入（缺 tl 直接退出 2，与有 tl 时输出不同）；tlcoverage 于 2026-10-25 "
             "加入（语义上就是对照 tl 目录，无 tl 时直接报错退出 2）。同步本条与 "
@@ -190,16 +190,16 @@ class TestCheckerRegistryMetadata(unittest.TestCase):
         finally:
             shutil.rmtree(root, ignore_errors=True)
 
-    def test_button_checker_does_not_require_tl(self):
-        """button 是个反直觉的例外，单独钉住，避免以后被"顺手改回去"。
+    def test_missing_checker_does_not_require_tl(self):
+        """missing 是个反直觉的例外，单独钉住，避免以后被"顺手改回去"。
 
-        它检测的是「按钮文本有没有进 translate strings 块」，判据在源码层，
-        读的是 .rpy 而不是 tl/ 目录 —— 所以无 tl 时照样能报 WARN。
-        门面过去把它算进 NEEDS_TL_DIR，导致无 tl 项目上白跳一项。
+        它检测的是源码层漏翻/翻译标志，判据在 .rpy，不读 tl/ 目录 ——
+        所以无 tl 时照样能报。门面过去把它算进 NEEDS_TL_DIR，导致无 tl
+        项目上白跳一项。
         """
         self.assertFalse(
-            REG.requires_tl("button"),
-            "button 实测不依赖 tl 目录（判据在源码层），requires_tl 应为 False",
+            REG.requires_tl("missing"),
+            "missing 实测不依赖 tl 目录（判据在源码层），requires_tl 应为 False",
         )
 
     def test_non_tl_checkers_run_without_tl_dir(self):
@@ -384,7 +384,7 @@ class TestChecksDirectoryIsCanonical(unittest.TestCase):
         # （sdk/ 因此成了"工程工具 + 检查器"的杂物抽屉，tl_check 还因未注册进不
         # 了 all），现已与 tlcheck/tag_repair 一同归位。sdk/ 只留工程工具。
         expected = {
-            "checks": {"ui", "misuse", "func", "auto", "duplicate", "button",
+            "checks": {"missing", "auto", "duplicate",
                        "label", "type", "integrity", "untranslated", "charname",
                        "crash", "fontcheck", "langcheck", "tlcheck"},
         }

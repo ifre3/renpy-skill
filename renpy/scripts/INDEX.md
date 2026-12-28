@@ -26,23 +26,19 @@
 | 文件 | 用途 | CLI |
 |------|------|-----|
 | `check_auto_trans.py` | 检测 Ren'Py 中由字符串翻译系统自动处理的文本（仅交叉引用翻译状态）。（检查器） | `auto` |
-| `check_button_missing_translation.py` | 检查 Ren'Py 项目中缺少翻译的 UI 文本，包括:（检查器） | `button` |
 | `check_charname_translation.py` | 角色名字框（namebox）翻译完整性检查（检查器） | `charname` |
 | `check_crash_risks.py` | check_crash_risks.py — Ren'Py 运行时崩溃风险静态检测（检查器） | `crash` |
 | `check_duplicate_translations.py` | 检查 Ren'Py 翻译文件中重复的 old 字符串定义。（检查器） | `duplicate` |
 | `check_fonts.py` | check_fonts.py — Ren'Py 字体接入静态测试（只读）。（检查器） | `fontcheck` |
-| `check_func_text.py` | 检测 Ren'Py 中函数调用文本缺少 _() 包裹。（检查器） | `func` |
 | `check_i18n.py` | check_i18n.py — Ren'Py 多语言切换链路静态测试（只读）。（检查器） | `langcheck` |
 | `check_label_issues.py` | Ren'Py 标签问题检测脚本。（检查器） | `label` |
+| `check_missing_translation.py` | 漏翻检查（只读）：UI 文本 / 函数调用 / 翻译标志 / 翻译误用 / 数据长文。（检查器） | `missing` |
 | `check_payload.py` | 载荷体检：识别 Ren'Py 工程里的混淆载荷，并区分「引流」与「汉化」。（检查器） | `payloadscan` |
-| `check_scene_term_drift.py` | check_scene_term_drift.py — 同一场景内「同一个词译成两种样子」的检测（只读） | — |
 | `check_term_lock.py` | check_term_lock.py — 术语锁一致性检查（只读）。（检查器） | `termlock` |
 | `check_tl_coverage.py` | 源脚本 ↔ tl 目录覆盖对照：找出没有对应译文的源脚本。（检查器） | `tlcoverage` |
 | `check_translation_integrity.py` | 检查 Ren'Py 翻译文件中的 AI 翻译完整性问题。（检查器） | `integrity` |
-| `check_translation_misuse.py` | 检测 Ren'Py 中翻译函数误用和翻译标志缺失。（检查器） | `misuse` |
 | `check_type_safety.py` | Ren'Py 类型安全检测 — 仅检测 100% 会崩溃的场景。（检查器） | `type` |
 | `check_typography.py` | check_typography.py — Ren'Py 字号与排版合理性静态检查（只读）。（检查器） | `typography` |
-| `check_ui_text.py` | 检测 Ren'Py screen 语言中 UI 显示文本的翻译状况。（检查器） | `ui` |
 | `check_untranslated.py` | 检查 Ren'Py TL 翻译文件中的未翻译条目（精准版）（检查器） | `untranslated` |
 | `common.py` | Ren'Py 翻译检测工具集的共享模块。 | — |
 | `lint_check.py` | Ren'Py 翻译 lint 工具 —— 调用 SDK lint + 翻译专项检查 | `lint` |
@@ -56,7 +52,6 @@
 | 文件 | 用途 | CLI |
 |------|------|-----|
 | `autotranslate.py` | autotranslate.py — Ren'Py TL 增量批量翻译工具（纯文本管线） | — |
-| `fix_missing_tags.py` | fix_missing_tags.py — 修复译文中丢失的 Ren'Py 文本标签 | `fixtags` |
 | `fix_translation_comments.py` | TL 注释行英文检测与恢复工具 | `fixcomments` |
 | `image_text.py` | 图片烧录文字：rpa 图片上的文字不是字符串，translate 块碰不到；默认只读盘点，替换图片需用户明确授权。 | `imagetext` |
 | `patch_glyphs.py` | patch_glyphs.py — 给字体补齐译文里缺失的字形（字体缺字根因的治本修复）。 | — |
@@ -79,16 +74,15 @@
 |------|------|-----|
 | `apply_glossary_body.py` | 按术语表统一正文人名：译文中的英文名 → 定标中文（原文同含该名才替换）。 | — |
 | `make_glossary.py` | make_glossary.py — 术语表草稿生成 v3（确定性取证端） | — |
-| `unify_name_translations.py` | Ren'Py 人名翻译统一脚本 v6 — 三步流程：收集 → 分类 → 统一 | — |
+| `unify_name_translations.py` | Ren'Py 人名翻译统一脚本 v7 — 中文变体两步（zh-discover / zh-apply） | — |
 
 ## linear/ — 剧情线性模式
 
 | 文件 | 用途 | CLI |
 |------|------|-----|
-| `linear_mode.py` | linear_mode.py — Ren'Py 游戏线性模式分析 / 添加 / 修改工具 | `linear` |
+| `linear_mode.py` | linear_mode.py — Ren'Py 游戏线性模式分析 / 体检 / 运行时埋点工具 | `linear` |
 | `lm_jump_scan.py` | lm_jump_scan.py — 扫「场景体内的 jump 会不会被线性回调劫持」 | — |
 | `lm_redirect_check.py` | lm_redirect_check.py — 离线验证表式线性补丁的「跳转接管」语义 | — |
-| `lm_save_progress.py` | lm_save_progress.py — 不启动游戏，直接读存档看线性模式玩到哪、有没有卡住 | — |
 | `lm_verify.py` | lm_verify.py — 表式线性补丁 (zzz_linear_mode.rpy) 三项结构审计 | — |
 
 ## setup/ — 项目适配（写入类）
@@ -96,11 +90,9 @@
 | 文件 | 用途 | CLI |
 |------|------|-----|
 | `add_fonts.py` | Ren'Py 字体添加脚本 | `fonts` |
-| `add_performance_panel.py` | Ren'Py 性能面板添加脚本 | `perfpanel` |
 | `fix_lang_button.py` | Ren'Py 语言按钮修复脚本 | `langbtn` |
 | `patch_android_tablet.py` | 安卓平板模式打包工具 | `tablet` |
 | `remove_translated.py` | remove_translated.py - 移除文件名中所有叠加的 _translated 后缀 | `rmsuffix` |
-| `setup_fonts.py` | Ren'Py 字体适配配置工具 | — |
 | `setup_i18n.py` | Ren'Py 多语言项目基础设施搭建工具 | `i18n` |
 | `switch_default_language.py` | Ren'Py 默认语言切换脚本 | `lang` |
 | `urm_install.py` | URM（Universal Ren'Py Mod）安装 / 卸载 / 体检 | `urm` |

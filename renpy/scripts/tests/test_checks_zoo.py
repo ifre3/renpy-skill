@@ -6,17 +6,12 @@
 本文件的价值不在覆盖率，在**钉住实际契约**——这些函数被 CLI 直接调用，
 签��或语义一变就是静默改变用户的报告内容。
 
-## 顺带钉住一组已确认的结构性重复
+## 合并后的单入口
 
-`check_button_missing_translation.py`（565 行）内含 `check_ui` / `check_char` /
-`check_char_var_no_t` / `check_interpolation_no_t` / `check_define_default_misuse` /
-`check_renpy_func` / `check_screen_calls` / `check_menu_choices` /
-`check_fstring_text` 九个函数，而 check_ui_text / check_translation_misuse /
-check_func_text / check_auto_trans 四个模块各持一份**已分叉**的副本
-（行数不同、返回容器不同：元组 vs 扁平 list）。
-
-这些断言是任何后续合并的前置条件：谁要合并，先让本文件保持绿，
-否则就是改变了用户拿到的报告。
+原 check_ui_text / check_button_missing_translation / check_translation_misuse /
+check_func_text 四个检查器已合并为 `check_missing_translation.py`（子命令 `missing`）。
+本文件钉住合并后的函数契约与严重度归类：UI 纯字面归 INFO、拼接/插值归 BUG，
+翻译标志与函数调用检查保持原样。
 
 运行（仅标准库）::
 
@@ -37,12 +32,9 @@ if _CHECKS not in sys.path:
     sys.path.insert(0, _CHECKS)
 
 import check_auto_trans as auto  # noqa: E402
-import check_button_missing_translation as btn  # noqa: E402
 import check_duplicate_translations as dup  # noqa: E402
-import check_func_text as func  # noqa: E402
-import check_translation_misuse as misuse  # noqa: E402
+import check_missing_translation as missing  # noqa: E402
 import check_type_safety as typesafe  # noqa: E402
-import check_ui_text as ui  # noqa: E402
 import common  # noqa: E402
 
 REL = "sample.rpy"
@@ -161,92 +153,84 @@ class TestScreenCallKwContract(unittest.TestCase):
     def test_all_four_builtin_names_fire(self):
         for kw in ("game_menu", "heading", "settings_item", "tab_button"):
             with self.subTest(kw=kw):
-                r = func.check_screen_calls(['    %s("Chapter 1")' % kw], REL)
+                r = missing.check_screen_calls(['    %s("Chapter 1")' % kw], REL)
                 self.assertEqual(len(r), 1, f"{kw} 应被检出")
                 self.assertEqual(r[0]["screen"], kw)
 
     def test_use_prefix_also_matches(self):
         self.assertEqual(
-            len(func.check_screen_calls(['    use heading("X")'], REL)), 1
+            len(missing.check_screen_calls(['    use heading("X")'], REL)), 1
         )
 
     def test_already_translated_not_flagged(self):
         self.assertEqual(
-            func.check_screen_calls(['    heading(_("Chapter 1"))'], REL), []
+            missing.check_screen_calls(['    heading(_("Chapter 1"))'], REL), []
         )
 
     def test_bare_keyword_without_parens_not_matched(self):
         """`heading "x"` 不是本规则的匹配面——别误以为漏报了。"""
-        self.assertEqual(func.check_screen_calls(['    heading "X"'], REL), [])
+        self.assertEqual(missing.check_screen_calls(['    heading "X"'], REL), [])
 
     def test_comments_ignored(self):
         self.assertEqual(
-            func.check_screen_calls(['    # heading("X")'], REL), []
+            missing.check_screen_calls(['    # heading("X")'], REL), []
         )
 
 
 class TestRenpyFuncText(unittest.TestCase):
     def test_input_without_translation_flagged(self):
         self.assertEqual(
-            len(func.check_renpy_func(['$ renpy.input("Name")'], REL)), 1
+            len(missing.check_renpy_func(['$ renpy.input("Name")'], REL)), 1
         )
 
     def test_notify_without_translation_flagged(self):
         self.assertEqual(
-            len(func.check_renpy_func(['$ renpy.notify("Hi")'], REL)), 1
+            len(missing.check_renpy_func(['$ renpy.notify("Hi")'], REL)), 1
         )
 
     def test_translated_input_quiet(self):
-        self.assertEqual(func.check_renpy_func(['$ renpy.input(_("Name"))'], REL), [])
+        self.assertEqual(missing.check_renpy_func(['$ renpy.input(_("Name"))'], REL), [])
 
 
-class TestDuplicatedCheckerShapes(unittest.TestCase):
-    """四个模块与 check_button_missing_translation 的分叉副本：锁住当前形态。"""
+class TestMergedCheckerContract(unittest.TestCase):
+    """合并后的单入口契约：纯字面归 INFO，拼接/插值归 BUG，其余检查原样保留。"""
 
     SCREEN = ['screen confirm():', '    textbutton "Cancel":', '        action Return(False)']
+    CONCAT = ['screen s():', '    text "Day [day]"']
     FSTRING = ['screen s():', '    text f"val {y}"']
 
-    def test_ui_check_ui_returns_tuple_btn_returns_list(self):
-        a = ui.check_ui(self.SCREEN, REL)
-        b = btn.check_ui(self.SCREEN, REL)
-        self.assertIsInstance(a, tuple)
-        self.assertEqual(len(a), 2)
-        self.assertIsInstance(b, list)
+    def test_check_ui_returns_bug_and_info(self):
+        bug, info = missing.check_ui(self.SCREEN, REL)
+        self.assertEqual(bug, [])
+        self.assertEqual([e["text"] for e in info], ["Cancel"])
 
-    def test_both_report_same_count_for_literal_button(self):
-        a = ui.check_ui(self.SCREEN, REL)
-        b = btn.check_ui(self.SCREEN, REL)
-        total_a = sum(len(x) for x in a) if isinstance(a, tuple) else len(a)
-        self.assertEqual(total_a, len(b))
-        self.assertGreater(len(b), 0)
+    def test_concat_text_is_bug(self):
+        bug, info = missing.check_ui(self.CONCAT, REL)
+        self.assertEqual(info, [])
+        self.assertEqual(len(bug), 1)
 
     def test_fstring_handled_by_dedicated_fn_not_check_ui(self):
-        bugs, warns = ui.check_ui(self.FSTRING, REL)
-        self.assertEqual(len(bugs), 0)
-        self.assertEqual(len(warns), 0)
-        self.assertEqual(len(ui.check_fstring_text(self.FSTRING, REL)), 1)
-        self.assertEqual(len(btn.check_fstring_text(self.FSTRING, REL)), 1)
+        bugs, infos = missing.check_ui(self.FSTRING, REL)
+        self.assertEqual(bugs, [])
+        self.assertEqual(infos, [])
+        self.assertEqual(len(missing.check_fstring_text(self.FSTRING, REL)), 1)
 
     def test_showtext_quiet_on_plain_screen(self):
-        for f in (ui.check_showtext, btn.check_showtext):
-            self.assertEqual(f(self.SCREEN, REL), [])
+        self.assertEqual(missing.check_showtext(self.SCREEN, REL), [])
 
     def test_showtext_catches_renpy_show_text(self):
-        for f in (ui.check_showtext, btn.check_showtext):
-            self.assertEqual(len(f(['show text "Hello" at xalign 0.5'], REL)), 1)
+        self.assertEqual(len(missing.check_showtext(['show text "Hello" at xalign 0.5'], REL)), 1)
 
     def test_char_var_needs_bang_t(self):
         bad = ['define c_p = Character("[player]")']
         good = ['define c_p = Character("[player]!", translate=True)']
-        self.assertGreaterEqual(len(misuse.check_char_var_no_t(bad, REL)), 1)
-        self.assertEqual(misuse.check_char_var_no_t(good, REL), [])
-        self.assertGreaterEqual(len(btn.check_char_var_no_t(bad, REL)), 1)
+        self.assertGreaterEqual(len(missing.check_char_var_no_t(bad, REL)), 1)
+        self.assertEqual(missing.check_char_var_no_t(good, REL), [])
 
     def test_translation_in_define_default_is_misuse(self):
         """_() 在 init 阶段返回原值，define/default 里用等于没翻译。"""
         bad = ['define start_label = _("Start")']
-        self.assertGreaterEqual(len(misuse.check_define_default_misuse(bad, REL)), 1)
-        self.assertGreaterEqual(len(btn.check_define_default_misuse(bad, REL)), 1)
+        self.assertGreaterEqual(len(missing.check_define_default_misuse(bad, REL)), 1)
 
     def test_auto_trans_handlers_return_lists(self):
         for f, sample in (
@@ -297,7 +281,7 @@ class TestEscapeAwareExtraction(unittest.TestCase):
         self.assertNotIn(self.ESC, trans, "不允许残留未解码的原文键")
 
     def test_ui_text_full_string_with_escaped_quotes(self):
-        bug, info = ui.check_ui(
+        bug, info = missing.check_ui(
             ['textbutton "He said \\"stop\\" loudly." action Jump("a")'], REL
         )
         self.assertEqual(bug, [])
@@ -305,7 +289,7 @@ class TestEscapeAwareExtraction(unittest.TestCase):
         self.assertEqual(info[0]["text"], self.ESC_DECODED)
 
     def test_func_text_full_string_with_escaped_quotes(self):
-        res = func.check_renpy_func(['renpy.notify("He said \\"stop\\" loudly.")'], REL)
+        res = missing.check_renpy_func(['renpy.notify("He said \\"stop\\" loudly.")'], REL)
         self.assertEqual(len(res), 1)
         self.assertEqual(res[0]["text"], self.ESC_DECODED)
 
@@ -328,7 +312,7 @@ class TestEscapeAwareExtraction(unittest.TestCase):
             "screen bio():",
             '    text "Autumn"',
         ]
-        res = ui.check_python_literals(lines, REL)
+        res = missing.check_python_literals(lines, REL)
         self.assertEqual(len(res), 1, res)
         self.assertIn("Description", res[0]["text"])
         self.assertEqual(res[0]["line"], 4)
@@ -342,7 +326,7 @@ class TestEscapeAwareExtraction(unittest.TestCase):
             '        "Path":"images/bg/room.png",',
             "    }",
         ]
-        self.assertEqual(ui.check_python_literals(lines, REL), [])
+        self.assertEqual(missing.check_python_literals(lines, REL), [])
 
     def test_auto_menu_choices_escaped(self):
         res = auto.check_menu_choices(
@@ -352,17 +336,17 @@ class TestEscapeAwareExtraction(unittest.TestCase):
         self.assertEqual(res[0]["text"], self.ESC_DECODED)
 
     def test_button_showtext_escaped(self):
-        res = btn.check_showtext(['show text "He said \\"hi\\" now"'], REL)
+        res = missing.check_showtext(['show text "He said \\"hi\\" now"'], REL)
         self.assertEqual(len(res), 1)
         self.assertEqual(res[0]["text"], 'He said "hi" now')
 
     def test_button_char_escaped(self):
-        res = btn.check_char(['define h = Character("A \\"b\\" C")'], REL)
+        res = missing.check_char(['define h = Character("A \\"b\\" C")'], REL)
         self.assertEqual(len(res), 1)
         self.assertEqual(res[0]["text"], 'A "b" C')
 
     def test_misuse_define_default_escaped(self):
-        res = misuse.check_define_default_misuse(['define x = _("He said \\"hi\\"")'], REL)
+        res = missing.check_define_default_misuse(['define x = _("He said \\"hi\\"")'], REL)
         self.assertEqual(len(res), 1)
         self.assertEqual(res[0]["text"], 'He said "hi"')
 
@@ -380,9 +364,9 @@ class TestEscapeAwareExtraction(unittest.TestCase):
 
     def test_plain_strings_unchanged(self):
         """回归护栏：不含转义的普通输入，行为与修复前一致。"""
-        bug, info = ui.check_ui(['textbutton "Cancel" action Return(1)'], REL)
+        bug, info = missing.check_ui(['textbutton "Cancel" action Return(1)'], REL)
         self.assertEqual([e["text"] for e in info], ["Cancel"])
-        res = func.check_renpy_func(['renpy.notify("Saved!")'], REL)
+        res = missing.check_renpy_func(['renpy.notify("Saved!")'], REL)
         self.assertEqual(res[0]["text"], "Saved!")
 
 

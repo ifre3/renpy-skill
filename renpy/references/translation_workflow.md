@@ -108,7 +108,7 @@
 
 ## 2.6 中文变体（同一个人前后译名不一致）
 
-`unify_name_translations.py` 常规步骤只认「漏翻英文」和「标准译名」，「露西→鲁茜」式**中文↔中文分歧**会沉在未识别里。用专门两步：
+`unify_name_translations.py` 只跑中文变体两步（早期英文变体三步已移除；英文漏翻走术语表 + `apply_glossary_body.py` / `autotranslate`）。「露西→鲁茜」式**中文↔中文分歧**用：
 
 | 步 | 谁做 | 动作 |
 |----|------|------|
@@ -119,7 +119,7 @@
 - **预过滤**：`scripts/shared/generic_terms.py` 把泛称（Everyone/Girl A）与常用词碎片（个人/所以/你妈）分桶，不送审但留在 JSON；词表误伤直接改这个文件。
 - **零重叠变体**（露西↔完全不同的零重合写法）：脚本捞不到，靠 AI 在裁决 `suggestions` 中补出证据行里真实存在的写法。
 - **默认人工确认**：裁决标 `"confirmed": true` 才落盘（`--auto --min-confidence 0.9` 才自动放行）。
-- **落盘走统一 apply**：`python scripts/translate/autotranslate.py apply <tl_dir> --input .cache/name_zh_variants_apply.json --overwrite`（锚点三重匹配 + 原子写 + `.bak`；回滚用该备份，`unify --rollback` 只管它自己 Step 3 的备份，别混用）。
+- **落盘走统一 apply**：`python scripts/translate/autotranslate.py apply <tl_dir> --input .cache/name_zh_variants_apply.json --overwrite`（锚点三重匹配 + 原子写 + `.bak`；回滚用该备份）。
 
 ## 2.7 无源码项目（只有 rpa / rpyc）：strings 收集法
 
@@ -257,14 +257,14 @@ python scripts/renpy-tools-cli.py tlcoverage <项目> -l schinese
 | 层 | 例子 | 谁管 | 单看它会漏什么 |
 |---|---|---|---|
 | 剧情 say / menu | `e "Hello"`、menu 选项 | `untranslated`（tl 内部）、`tlcoverage`（文件有无） | screen 硬编码、Python 数据 |
-| screen 硬编码 | `text "Day [totaldays]"` | `ui`（缺 `_()` 检测）、`func`（notify/input） | init python 字典 |
-| Python 数据长文 | `bio_data = {...}` 说明长句 | `ui` 的「init python 数据长文」小节（只报不判） | 需看渲染处确认是否玩家可见 |
+| screen 硬编码 | `text "Day [totaldays]"` | `missing`（缺 `_()` 检测，含 notify/input） | init python 字典 |
+| Python 数据长文 | `bio_data = {...}` 说明长句 | `missing` 的「init python 数据长文」小节（只报不判） | 需看渲染处确认是否玩家可见 |
 
 判「翻完」的顺序：
 1. `tlcoverage`：看没有 tl 文件的源脚本——注意输出已分「可译文本」与「仅素材引用」，`imagebutton idle "x.png"`、`add "bg_room"` 命中**不是缺口**。
 2. `untranslated`：看 tl 内空译与 `new==old`（人名/日期/密文故意保留的逐条判，不盲改）。
-3. `ui` + `func`：抓 screen 里缺 `_()` 的硬编码（如 `Day [totaldays]` HUD）和 `notify`/`input` 漏翻。
-4. `ui` 的「init python 数据长文」：查图鉴/角色资料字典里的长句。
+3. `missing`：抓 screen 里缺 `_()` 的硬编码（如 `Day [totaldays]` HUD）和 `notify`/`input` 漏翻。
+4. `missing` 的「init python 数据长文」：查图鉴/角色资料字典里的长句。
 5. `centered` 过场独白属 say 系会进 tl，抽查几条确认即可。
 6. 图片烤字只能进游戏目验，**默认只记录不替换**（授权门见 [image_text_translation.md](image_text_translation.md)）。
 7. 只有 rpa/rpyc 的项目结合 §2.7 `strings.rpy` 收集情况判断（没收集到 ≠ 没文本）。
@@ -287,7 +287,7 @@ game/tl/schinese/fonts/MiSans-Regular.ttf
 ```
 
 - **图片烤字**：**默认不做**，用户明确要求时先按 [image_text_translation.md](image_text_translation.md) 授权门只读盘点并拿同意；处理后导同名 png 放 `tl/<lang>/images/`，不改原图。
-- **合成字体**（保原风格）：把中文字形按同码点合并进原英文字体，原名放 `tl/<lang>/fonts/`；常规注入直接用 `fonts` 子命令（`scripts/setup/setup_fonts.py`），不必合成。
+- **合成字体**（保原风格）：把中文字形按同码点合并进原英文字体，原名放 `tl/<lang>/fonts/`；常规注入直接用 `fonts` 子命令（`scripts/setup/add_fonts.py`），不必合成。
 - 语言按钮/默认语言：`langbtn`、`lang` 子命令（`fix_lang_button.py` / `switch_default_language.py`），顺序见 SKILL.md 与 [translation_troubleshooting.md](translation_troubleshooting.md)。
 
 ### 6b. screen / label 整段替换（按语言换定义）

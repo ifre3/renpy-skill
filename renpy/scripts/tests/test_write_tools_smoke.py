@@ -2,9 +2,9 @@
 # -*- coding: utf-8 -*-
 """零覆盖写入类工具的冒烟契约（2026-10-11 补）。
 
-背景：仓库审计发现三个**写盘**脚本零测试覆盖——
-``names/make_glossary.py``（344 行）、``setup/setup_fonts.py``（315 行）、
-``names/apply_glossary_body.py``（82 行），合计 741 行。对照之下
+背景：仓库审计发现若干**写盘**脚本零测试覆盖——
+``names/make_glossary.py``（344 行）、``names/apply_glossary_body.py``（82 行），
+合计 426 行。对照之下
 ``urm_install.py``（486 行）有 29 个用例、``tag_repair.py``（965 行）有 20 个
 ——仓库自己证明了写工具该有测试。
 
@@ -256,48 +256,6 @@ class TestMakeGlossary(unittest.TestCase):
                              "缺依赖时不该产出 xlsx")
             self.assertIn("openpyxl", r.stderr,
                           "降级必须如实警告，不能静默跳过")
-
-
-class TestSetupFonts(unittest.TestCase):
-    """setup_fonts：四个子命令都要能跑，config 产物落在指定路径。"""
-
-    def test_detect_runs_and_reports_fonts(self):
-        with tempfile.TemporaryDirectory() as d:
-            proj = _make_project(d)
-            r = _run(os.path.join(_SETUP, "setup_fonts.py"),
-                     ["detect", "--path", str(proj)])
-            self.assertEqual(r.returncode, 0,
-                             f"detect 失败:\n{r.stdout}\n{r.stderr}")
-            self.assertTrue(r.stdout.strip(), "detect 没有任何输出")
-
-    def test_list_runs_without_project(self):
-        r = _run(os.path.join(_SETUP, "setup_fonts.py"), ["list"])
-        self.assertEqual(r.returncode, 0, f"list 失败:\n{r.stderr}")
-
-    def test_config_writes_only_to_target(self):
-        """config 生成的 .rpy 不能散落在项目根。"""
-        with tempfile.TemporaryDirectory() as d:
-            proj = _make_project(d)
-            before = {str(p.relative_to(proj)) for p in proj.rglob("*.rpy")}
-            r = _run(os.path.join(_SETUP, "setup_fonts.py"),
-                     ["config", "--path", str(proj)])
-            self.assertEqual(r.returncode, 0,
-                             f"config 失败:\n{r.stdout}\n{r.stderr}")
-            new = {str(p.relative_to(proj)) for p in proj.rglob("*.rpy")} - before
-            for rel in new:
-                self.assertIn("font", rel.lower(),
-                              f"config 新增了非字体文件: {rel}")
-
-    def test_missing_path_exits_nonzero(self):
-        """路径不存在时不能凭空建目录再报成功（2026-10-11 修）。"""
-        with tempfile.TemporaryDirectory() as d:
-            missing = str(Path(d) / "does_not_exist")
-            r = _run(os.path.join(_SETUP, "setup_fonts.py"),
-                     ["detect", "--path", missing])
-            self.assertNotEqual(r.returncode, 0,
-                                "不存在的路径应报错退出，不能静默成功")
-            self.assertFalse(Path(missing).exists(),
-                             "detect 凭空创建了项目目录——检测命令不该有写副作用")
 
 
 class TestApplyGlossaryBody(unittest.TestCase):

@@ -8,7 +8,7 @@
      既没有语言内字体覆盖、也没有项目级 CJK 字体引用 → 切语言后必出方块
   3. （可选）字形级覆盖      装了 fontTools 才做：用 font['cmap'] 抽查样张字符
 
-与 setup_fonts.py 的分工：那是"接入/生成配置"的写工具，本脚本是接入后的
+与 add_fonts.py（`fonts` 子命令）的分工：那是"接入/配置"的写工具，本脚本是接入后的
 验收测试。检测不到问题不是"不用配字体"的证明，只说明静态可查的都通了。
 
 用法:
@@ -470,7 +470,7 @@ def main():
             print("   ✅ %-12s 已接入 CJK 字体" % lang)
         else:
             print("   ⚠️  %-12s 未发现任何 CJK 字体引用：切换后文本大概率显示方块" % lang)
-            print("        → 用 setup_fonts.py fonts 子命令接入，或在 tl/%s 内做字体覆盖" % lang)
+            print("        → 用 fonts 子命令（add_fonts.py）接入，或在 tl/%s 内做字体覆盖" % lang)
             problems += 1
             # 样张字形检查在缺接入时无意义，跳过
 

@@ -231,107 +231,6 @@ label scene_b:
         self.assertTrue(lm.has_builtin_linear(hits, event_ids))
         self.assertEqual(event_ids, ["ev_a", "ev_b"])
         self.assertIsNotNone(event_file)
-        self.assertEqual(
-            lm.build_event_map(game),
-            {"ev_a": ("scene_a", "events.rpy:1"),
-             "ev_b": ("scene_b", "events.rpy:2")},
-        )
-
-
-class TestAddPatch(LinearModeTestBase):
-    def _patch(self):
-        return _read(os.path.join(self.game(), "zzz_linear_mode.rpy"))
-
-    def test_generated_patch_reraises_jump_exception(self):
-        _sandbox_game(self.root)
-        rc, out = _run(["add", self.root, "--min-says", "4"])
-
-        self.assertEqual(rc, 0, out)
-        patch = self._patch()
-        callback = patch.split("def lm_label_callback", 1)[1].split(
-            "# 引擎版本自适应", 1)[0]
-        self.assertIn("except renpy.game.JumpException:", callback)
-        self.assertLess(
-            callback.index("except renpy.game.JumpException:"),
-            callback.index("except Exception:"),
-            "JumpException 必须在兜底 except Exception 之前放行",
-        )
-
-    def test_generated_story_list_uses_classification(self):
-        _sandbox_game(self.root)
-        rc, out = _run(["add", self.root, "--min-says", "4"])
-
-        self.assertEqual(rc, 0, out)
-        story = self._patch().split("LM_STORY = [", 1)[1].split("]", 1)[0]
-        self.assertIn('"story_one"', story)
-        self.assertNotIn('"nav_hub"', story, "低对话量导航标签不应进线性表")
-        self.assertNotIn('"yes1"', story, "分支桩标签不应进线性表")
-
-    def test_refuses_builtin_linear_without_force(self):
-        game = _builtin_gamemode(self.root)
-        rc, out = _run(["add", self.root])
-
-        self.assertEqual(rc, 2)
-        self.assertIn("已内置线性机制", out)
-        self.assertFalse(os.path.exists(os.path.join(game, "zzz_linear_mode.rpy")))
-
-    def test_force_overrides_builtin_guard(self):
-        _builtin_gamemode(self.root)
-        rc, out = _run(["add", self.root, "--force"])
-
-        self.assertEqual(rc, 0, out)
-        self.assertTrue(os.path.exists(
-            os.path.join(self.game(), "zzz_linear_mode.rpy")))
-
-
-class TestRouterAndModify(LinearModeTestBase):
-    def test_extract_router_reads_elif_chain(self):
-        game = _sandbox_game(self.root)
-        _write(self.root, "game/router.rpy", """\
-label yukilibraryevents:
-    if storydream1 == 1 and storydream2 == 0:
-        jump library_yuki
-    elif yukilibraryintro == 0:
-        jump yuki_library_intro
-    elif Yuki.affection >= 10 and yuki10event == 0:
-        jump yuki_10_event
-    else:
-        jump library_yuki
-
-label after:
-    \"x\"
-""")
-        entries = lm.extract_router(game, "yukilibraryevents")
-
-        self.assertEqual(entries, [
-            ("storydream1 == 1 and storydream2 == 0", "library_yuki"),
-            ("yukilibraryintro == 0", "yuki_library_intro"),
-            ("Yuki.affection >= 10 and yuki10event == 0", "yuki_10_event"),
-        ])
-
-    def test_modify_appends_unlisted_events(self):
-        game = _sandbox_game(self.root)
-        path = _write(self.root, "game/events.rpy", """\
-define ev_a = Event(id=\"scene_a\")
-define ev_b = Event(id=\"scene_b\")
-
-def get_event_list():
-    return [
-        ev_a,
-    ]
-
-label scene_a:
-    \"A.\"
-
-label scene_b:
-    \"B.\"
-""")
-        rc, out = _run(["modify", game, "--append-new", "--yes"])
-
-        self.assertEqual(rc, 0, out)
-        text = _read(path)
-        self.assertIn("ev_b,", text)
-        self.assertTrue(os.path.exists(path + ".bak"))
 
 
 class TestChainLint(LinearModeTestBase):
@@ -568,7 +467,7 @@ label me6:
         self.assertIn("导航层调度器", out)
         self.assertIn("接管导航层", out)
         self.assertIn("直接使用游戏内 Linear 模式", out)
-        self.assertIn("不要叠加 add 补丁", out)
+        self.assertIn("不要叠加补丁", out)
         # 链文件仍要点名，但只是附带信息，不能给「重建」的暗示
         self.assertIn("链式路由文件", out)
         self.assertIn("linearstuff.rpy", out)

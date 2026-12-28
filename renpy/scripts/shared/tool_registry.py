@@ -28,12 +28,9 @@ from base_checker import TL_DIR  # noqa: E402
 #: 子命令名 → 脚本路径。路径是文件系统事实，故仍在此声明；脚本不在本表里。
 TOOL_SCRIPTS = {
     # ── 检查器（name/summary/takes/requires_tl 由脚本自己的 CHECKER 提供）──
-    "ui": os.path.join("checks", "check_ui_text.py"),
-    "misuse": os.path.join("checks", "check_translation_misuse.py"),
-    "func": os.path.join("checks", "check_func_text.py"),
+    "missing": os.path.join("checks", "check_missing_translation.py"),
     "auto": os.path.join("checks", "check_auto_trans.py"),
     "duplicate": os.path.join("checks", "check_duplicate_translations.py"),
-    "button": os.path.join("checks", "check_button_missing_translation.py"),
     "label": os.path.join("checks", "check_label_issues.py"),
     "type": os.path.join("checks", "check_type_safety.py"),
     "lint": os.path.join("checks", "lint_check.py"),
@@ -54,7 +51,6 @@ TOOL_SCRIPTS = {
     "payloadscan": os.path.join("checks", "check_payload.py"),
     # ── 写入/修补类（非检查器，无契约）──
     "namebox": os.path.join("translate", "sync_namebox_translation.py"),
-    "fixtags": os.path.join("translate", "fix_missing_tags.py"),
     "fixcomments": os.path.join("translate", "fix_translation_comments.py"),
     "patchsay": os.path.join("translate", "patch_renpy_say.py"),
     "linear": os.path.join("linear", "linear_mode.py"),
@@ -62,7 +58,6 @@ TOOL_SCRIPTS = {
     "lang": os.path.join("setup", "switch_default_language.py"),
     "fonts": os.path.join("setup", "add_fonts.py"),
     "langbtn": os.path.join("setup", "fix_lang_button.py"),
-    "perfpanel": os.path.join("setup", "add_performance_panel.py"),
     "rmsuffix": os.path.join("setup", "remove_translated.py"),
     "urm": os.path.join("setup", "urm_install.py"),
     "unrpyc": os.path.join(".", "unrpyc.py"),
@@ -80,15 +75,13 @@ TOOL_SCRIPTS = {
 TOOL_DESC = {
     "lint": "调用 SDK lint 和翻译专项检查",
     "namebox": "同步角色名字框翻译（按术语表）",
-    "fixtags": "修复丢失文本标签（高置信映射修复；项目覆盖表须外部 JSON --overrides，默认不绑特定游戏）",
     "fixcomments": "翻译注释中的术语反向恢复为英文原文",
     "patchsay": "修补 renpy.say() 硬编码英文（按 translate/renpy_say_replacements.csv）",
-    "linear": "线性模式: analyze 分析 / add 生成补丁 / modify 校验事件表",
+    "linear": "线性模式: analyze 分析 / lint 事件表 / trace 追踪",
     "i18n": "多语言初始化（重构版，位于 setup/setup_i18n.py）",
     "lang": "切换默认语言（需先跑 i18n）",
     "fonts": "添加字体（需先跑 i18n 生成 fonts_common.rpy）",
     "langbtn": "修复语言按钮写死/缺目标语言项（默认试运行，--apply 写入）",
-    "perfpanel": "添加/移除性能浮层（--remove）",
     "rmsuffix": "移除文件名 _translated 重复后缀",
     "urm": "URM 安装/卸载/体检（不代下载，--apply 才落盘）",
     "unrpyc": "薄桥接本机 rpycdec / 本地 unrpyc.py 反编译 .rpyc（不下载）",
@@ -100,7 +93,7 @@ TOOL_DESC = {
 }
 
 #: all 的执行顺序（分组只影响 `list` 的展示与 all 的先后，不影响正确性）
-CHECK_GROUP = ["ui", "misuse", "func", "auto", "charname", "termlock"]
+CHECK_GROUP = ["missing", "auto", "charname", "termlock"]
 CRASH_GROUP = ["crash"]
 # 字体/多语言链路测试：只读、吃 <项目>，无 tl 目录时自动降级为提示
 I18N_GROUP = ["fontcheck", "langcheck"]
@@ -119,13 +112,13 @@ TL_GROUP = ["tlcheck", "fmtlint"]
 #: 「**没有** tl 目录」是它最常见的场景，requires_tl=False 是刻意的，所以不并入
 #: STRUCT_GROUP（那组多为缺 tl 时空转或报错，语义相反）。
 PAYLOAD_GROUP = ["payloadscan"]
-STRUCT_GROUP = ["integrity", "label", "type", "duplicate", "button", "typography",
+STRUCT_GROUP = ["integrity", "label", "type", "duplicate", "typography",
                 "tlcoverage"]
-FIX_GROUP = ["fixtags", "fixcomments", "patchsay", "langbtn"]
+FIX_GROUP = ["fixcomments", "patchsay", "langbtn"]
 #: 润色编排：只读 tl（回扫场景 label）+ 写 -o 目录的批次/提示词/账本。
 #: 不进 all —— 它需要 --tl/--pool 等专属参数，all 只透传项目路径。
 POLISH_GROUP = ["polish"]
-SETUP_GROUP = ["i18n", "lang", "fonts", "perfpanel", "rmsuffix", "unrpyc", "tablet", "optimize"]
+SETUP_GROUP = ["i18n", "lang", "fonts", "rmsuffix", "unrpyc", "tablet", "optimize"]
 
 ALL_GROUP = (CHECK_GROUP + CRASH_GROUP + I18N_GROUP + STRUCT_GROUP
              + TL_GROUP + PAYLOAD_GROUP + ["untranslated"])
@@ -135,7 +128,7 @@ from lang_names import DEFAULT_LANG  # noqa: E402
 
 # 检查器子命令名（ALL_GROUP 之外还有 charname 等；lint 不是检查器但归 all 之外的只读组）
 CHECKER_NAMES = (
-    "ui", "misuse", "func", "auto", "duplicate", "button", "label", "type",
+    "missing", "auto", "duplicate", "label", "type",
     "integrity", "untranslated", "charname", "crash", "fontcheck", "langcheck",
     "tlcheck", "fmtlint", "typography", "payloadscan", "tlcoverage",
     "termlock",

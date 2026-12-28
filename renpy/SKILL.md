@@ -28,7 +28,7 @@ metadata:
 | 汉化主线 | 只有 rpa / rpyc、没有源码 | **strings 收集法**（`RENPY_LANGUAGE` + `RENPY_UPDATE_STRINGS` 生成 `tl/<lang>/strings.rpy` 模板，免解包对白也生效）；解包反编译仅作备选 | [translation_workflow.md](references/translation_workflow.md) §2.7 · [player_tools.md](references/player_tools.md) |
 | 汉化主线 | 没有 `tl/` 目录却是中文 / 弹窗推网站拆引流 | 先 `payloadscan` 只读扫描；走 `config.replace_text` 载荷路径。**只删引流，必须保留 `config.replace_text` 及依赖**（删错 = 汉化全没） | [replace_text_hook.md](references/replace_text_hook.md) 第 4 节 |
 | 汉化主线 | 中文显示不出来 / 切不到中文 | 有切换入口：只补漏；无入口按序：**① `langbtn --apply` ② `lang` ③ `fonts` ④ `setup_i18n`**（勿跳步重造） | [translation_troubleshooting.md](references/translation_troubleshooting.md) |
-| 质检修复 | tl 质检 / 译文插变量崩溃 / 格式引号 | `tlcheck`（崩溃/显示/提示三级，`--fix` 修复，`--score` MQM 记分，`--stale` 查孤儿块；项目有术语表自动校验，`--no-glossary` 关）；格式层 `fmtlint`；丢标签优先 `tlcheck --fix --settle`（按原文还原结构），`fixtags` 仅作高置信映射修补（默认无项目行号表，外部表走 `--overrides`） | [tl_check.md](references/tl_check.md) |
+| 质检修复 | tl 质检 / 译文插变量崩溃 / 格式引号 | `tlcheck`（崩溃/显示/提示三级，`--fix` 修复，`--score` MQM 记分，`--stale` 查孤儿块；项目有术语表自动校验，`--no-glossary` 关）；格式层 `fmtlint`；丢标签/结构损坏走 `tlcheck --fix --settle`（按原文还原结构） | [tl_check.md](references/tl_check.md) |
 | 质检修复 | 覆盖缺口 / AI 译文漏句 / 结构完整性 | `tlcoverage`（源脚本↔tl 覆盖）；`untranslated`（吃 tl 目录，非项目根）；`integrity` | [scripts/INDEX.md](scripts/INDEX.md) |
 | 质检修复 | 术语问题：专名漏翻 / 人名误译中文 / 前后译名不一 | 一致性问题 `termlock`（读 `.cache/term_lock.json`，报 LEAK/DRIFT/MIXED；粒度先问用户）；人名前后不一用 `names/unify_name_translations.py --step zh-discover` → AI 裁决 → `--step zh-apply` → `autotranslate.py apply --overwrite` | [translation_workflow.md](references/translation_workflow.md) §2.5–2.6 |
 | 润色 | 翻译腔 / 润色 / 译文生硬像 AI | `polish --tl <tl目录> --mode polish`（按场景切连续剧本块，默认只给译文，只写 `-o` 目录）→ AI 只写改动行 `fixes_NNN.json` → `polish/merge_polish.py` 补锚点 → `autotranslate.py apply --input ... --overwrite --dry-run` 核对后落盘（唯一标签/变量校验与 `.bak` 出口）→ `state advance --flow polish --done` 防重润 | [translation_polish.md](references/translation_polish.md) · [polish/README.md](scripts/polish/README.md) |
@@ -38,7 +38,7 @@ metadata:
 | 名字与图片 | 名字栏显示英文 / 名字没汉化 | `charname` 审计 → 缺译名补进术语表 → `sync_namebox_translation.py --stub ... --apply`（或 `namebox` 子命令）。注意 `Character("Name")` 靠 tl 里 `old "名字"` 全串精确匹配 | [namebox_translation.md](references/namebox_translation.md) |
 | 名字与图片 | 过场字幕 / 标题 / 按钮字翻不了（烧在图里） | 先 `imagetext scan` 只读盘点出候选与联系表；**图片替换默认不做**，用户明确授权（留 `approval.md`）后才 `scaffold` / `apply --apply` | [image_text_translation.md](references/image_text_translation.md) |
 | 打包分发 | 打包 Windows / APK / Web / 加翻译文件 | `scripts/sdk/cli.py` 的 Python 方法：`distribute` / `android_build` / `web_build` / `translate` / `extract_strings` / `merge_strings`（**不是** CLI 子命令）；资源压缩用子命令 `optimize` | [sdk_config.md](references/sdk_config.md) · [tools_boundaries.md](references/tools_boundaries.md) |
-| 线性模式 | 给沙盒游戏加线性 / 自动串剧情 | 先只读 `linear analyze` 判路线：**有自带入口直接复用，最小修原链**（禁 `--force` 绕过）；纯沙盒/导航层优先按配方由 AI 直接写最小独立 `.rpy` 或最小改调度链，`linear add`/`modify` 冻结扩张、仅实验性参考兜底。交付前 `linear lint <项目> --table --txt 线性模式事件排列.txt`（txt 落游戏根，不进 `game/`）+ 同版本引擎 `test` 实跑一段 | [sandbox_linear_design.md](references/sandbox_linear_design.md) · [linear/README.md](scripts/linear/README.md) |
+| 线性模式 | 给沙盒游戏加线性 / 自动串剧情 | 先只读 `linear analyze` 判路线：**有自带入口直接复用，最小修原链**；纯沙盒/导航层优先按配方由 AI 直接写最小独立 `.rpy` 或最小改调度链（不再用脚本生成补丁）。交付前 `linear lint <项目> --table --txt 线性模式事件排列.txt`（txt 落游戏根，不进 `game/`）+ 同版本引擎 `test` 实跑一段 | [sandbox_linear_design.md](references/sandbox_linear_design.md) · [linear/README.md](scripts/linear/README.md) |
 | 写游戏 | 写剧情 / 加画廊 / 养成数值 / 设置项 | AI 直接写 `.rpy`（不背模板），只查陷阱与数值预设 | [snippets.md](references/snippets.md) · [gallery_and_stats.md](references/gallery_and_stats.md) · [renpy_gotchas.md](references/renpy_gotchas.md) |
 | 写游戏 | 从零做一个游戏 / 剧本转 .rpy | 美术由用户出，skill 管骨架、占位与接入；剧本先拆分、逐批确认再落盘 | [game_creation_workflow.md](references/game_creation_workflow.md) · [text2script_workflow.md](references/text2script_workflow.md) |
 | 玩家侧 | 解包 / 反编译 / 改存档 / 改数值 / 解锁画廊 CG | 见玩家工具地图。**画廊判定看 `_seen_ever`**（用解锁补丁），不是 `_seen_images`；URM（`urm` 子命令，≥6.99.14 不碰原文件）管数值/隐藏选项但**解不了画廊**。反编译/解包首选本机已装外部 CLI 或仓库外 `renpy-script-decompile` 技能；内置 `unrpyc` 子命令只是**不下载**的本机薄桥接（调已装 `rpycdec` 或本地 `unrpyc.py`，缺工具只给安装命令） | [player_tools.md](references/player_tools.md) · [unlock_patches.md](references/unlock_patches.md) |
@@ -65,7 +65,7 @@ metadata:
 | 汉化 | `all <项目> -l <lang>` → `tlcoverage` → `termlock` →（有 SDK）`cli.translate(..., count=True)` + `cli.compile` | rc=0；coverage 无缺口；termlock 无 LEAK/DRIFT/MIXED；`count` 报 0 missing；compile 零错（rpyc-only 项目别跑 compile） | 开场、设置、错误提示、存档确认的观感 |
 | 润色 | 各批 `autotranslate apply` 后跑 `tcheck`（或 `tlcheck` / `fmtlint`） | `apply` 无未解释的 `[SKIP]`；`tcheck` 无较基线新增问题；`merge_polish` 的方向词提醒已核对 | 双关与笑点是否还成立、角色口吻是否一致 |
 | 审稿 | 各批 `autotranslate apply` 后跑 `tcheck` + `tlcoverage`（有 SDK 再跑 `lint`） | 修正已落盘且无标签拒写跳过；`tlcoverage` 无缺口；lint 无新增 error | 关键剧情梗与文化梗的最终定夺 |
-| 线性模式 | `linear lint <项目> --table` | 表项齐全、无重复、完成 flag 真被置位（`add`/`trace` 属实验性，另须 `trace --report` 实机验证一段） | 剧情连续性、单人·后宫选项位 |
+| 线性模式 | `linear lint <项目> --table` | 表项齐全、无重复、完成 flag 真被置位（`trace` 属实验性，另须 `trace --report` 实机验证一段） | 剧情连续性、单人·后宫选项位 |
 | 写游戏 / 打包 | `cli.lint`（≥8.0）或游戏自带解释器（7.x），再 `distribute` | lint 无 error；产物存在且能启动 | 美术接位、占位资产是否该换 |
 | 解包 / 改档 / 解锁 | 只读盘点（`analyze` / `imagetext scan`） | 原文件 hash 未变；改动清单与授权范围一致 | 授权范围是否只这一批 |
 | 图片字替换 | 授权门 → `apply --apply` | `approval.md` 有记录；`.bak` 已生成 | 擦字残留、排版是否错位 |

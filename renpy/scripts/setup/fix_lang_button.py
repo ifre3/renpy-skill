@@ -13,7 +13,7 @@ Ren'Py 语言按钮修复脚本
 
 配套脚本边界:
   - 默认语言切换 / 首次启动生效 -> 用 switch_default_language.py
-  - 字体注入与回退链            -> 用 add_fonts.py / setup/setup_fonts.py
+  - 字体注入与回退链            -> 用 fonts 子命令（add_fonts.py）
   本脚本只负责"语言按钮本身"的检测与修复。
 
 使用方法:

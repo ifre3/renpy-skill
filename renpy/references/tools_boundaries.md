@@ -7,12 +7,11 @@
 
 `scripts/` 对 AI 分两层定位：**小工具**（只读检查、轻量修补，单命令进出、默认只读或试运行）与**重工作流**（机翻主线、线性模式改造，按工序执行；润色/审稿为轻编排批次链，细则见 `translation_workflow.md` / `scripts/linear/README.md` / `translation_polish.md`）。全量脚本清单见自动生成的 `scripts/INDEX.md`，此处只记通用度与边界，不抄全量目录、不写死数量。
 
-- 【只读小工具】`tl_check` `check_charname_translation` `check_translation_integrity` `check_untranslated` `check_tl_coverage` `check_auto_trans` `check_crash_risks` `check_duplicate_translations` `check_label_issues` `check_translation_misuse` `check_type_safety` `check_ui_text` `check_payload` 等 `checks/` 检查器，以及 `analyze`（正则结构分析）：只报告不改文件（显式导出参数除外）。
-- 【通用写入/修补小工具】`fix_translation_comments` `patch_renpy_say` `add_performance_panel` `patch_android_tablet` `remove_translated` `setup_i18n`：跨项目直接用，遵守 `--apply` 与 `.bak` 安全网。
-- 【半通用，先看下表再调】`unify_name_translations` `autotranslate` `sync_namebox_translation` `add_fonts` `switch_default_language` `fix_lang_button` `check_func_text` `check_button_missing_translation` `lint_report` `lint_rpy` `optimize_assets` `urm_install`。
+- 【只读小工具】`tl_check` `check_charname_translation` `check_translation_integrity` `check_untranslated` `check_tl_coverage` `check_auto_trans` `check_crash_risks` `check_duplicate_translations` `check_label_issues` `check_missing_translation` `check_type_safety` `check_payload` 等 `checks/` 检查器，以及 `analyze`（正则结构分析）：只报告不改文件（显式导出参数除外）。
+- 【通用写入/修补小工具】`fix_translation_comments` `patch_renpy_say` `patch_android_tablet` `remove_translated` `setup_i18n`：跨项目直接用，遵守 `--apply` 与 `.bak` 安全网。
+- 【半通用，先看下表再调】`unify_name_translations` `autotranslate` `sync_namebox_translation` `add_fonts` `switch_default_language` `fix_lang_button` `check_missing_translation` `lint_report` `lint_rpy` `optimize_assets` `urm_install`。
 - 【重工作流，按主链跑】`linear_mode`（见下表，实验性改造 + 审计链）、`autotranslate`（机翻主线的纯文本管线，接口简单但含批次/缓存/重试；同时是润色/审稿的唯一回填通道）。
 - 【轻编排批次链】`polish/`（`plan_batches.py --mode polish|review` 切场景剧本块产 prompt → AI 只写改动 `fixes` → `merge_polish.py` 补锚点做薄格式转换 → `autotranslate.py apply` 唯一写回）。前两步只写 `-o` 目录与统一账本，不碰 `tl` 文件；回填步骤不可跳过 `--dry-run` 核对。
-- 【专用/经验向】`fix_missing_tags`（高置信映射修补；代码默认空覆盖表，项目专属表走 `--overrides` 外部 JSON；结构性丢标签优先 `tlcheck --fix --settle`）。
 - 【基础设施】`shared/backup.py`（幂等 `.bak` + 原子写，fail-closed）、`shared/rpy_syntax.py`、`shared/allowlist.py`（免检白名单单一出处）、`checks/common.py`、`polish/_say_parse.py`，以及 `renpy-tools-cli.py`（门面）、`sdk/cli.py`（SDK Python 门面）。
 
 ### 新补登条目的边界
@@ -24,32 +23,30 @@
 | `sdk_common.py` | SDK 探测走「向上查找」，在 monorepo 里可能命中同仓库的另一个 SDK（8.5 项目旁边放着 8.6 时尤其要确认实际命中的是哪版） | 发现版本可疑时显式传 `--sdk` 覆盖；翻译骨架必须用与目标游戏同版本的引擎（[sdk_config.md](sdk_config.md) 版本对锁） |
 | `optimize_assets.py` | 缺 pngquant/jpegoptim/ffmpeg 时**逐文件降级为复制**，但如实报告并以退出码 1 表示「一个都没优化成」 | 看结尾的「成功优化 N 个」，别看「处理结束」那行就以为压过了 |
 | `urm_install.py` | URM 安装/卸载/体检。**不下载**（第三方 URL 会漂移，代用户下是替它决定往游戏目录放可执行代码）；安装前门界：引擎 ≥6.99.14 + 非加密 .rpa（不满足直接拒绝）；卸载靠 `.urm_installed.json` 签名精确回滚，**绝不删未签名的文件**（用户手工放的 .rpy 会保留并提示）；URM 是 `.rpa` 而非 `.rpy`，别按 .rpy 方式处理 | 用户自行下载后 `--rpa <路径> --apply`；装上后游戏内按空格验证（quickmenu 齿轮图标）；**解不了画廊**（判据走 `_seen_ever`），开画廊用 unlock_patches.md |
-| `setup_fonts.py` | 生成的配置要跟 `add_fonts.py` 的注入路径配套，两套并存易打架 | 新项目走 `setup_i18n.py --font-mode`，老项目已注入字体就别再跑 detect/config |
 | `polish/` 批次脚本 | `plan_batches` 切场景块生成 prompt 与批次池；`merge_polish` 只补锚点不拦标签 | 润色用 `--mode polish`，查错译用 `--mode review`；标签与变量保护交给 `autotranslate.py apply` |
 
 ## 半通用条目的保守经验
 
 | 工具 | 边界 | 保守做法 |
 |------|------|----------|
-| `linear_mode.py`（**实验性，冻结 add/modify 扩张**，重工作流）| `add`：单开关 + 回调悬浮补丁骨架（只新增 `game/zzz_linear_mode.rpy`，不改原脚本，删除即还原；菜单仍需手点等边界见 `linear/README.md`）；`modify`：只认 `get_event_list` + `Event(id=)` 事件表；检测到 `game_mode`/`gamemodelinear`/`label linear*`/`jump linear*`/事件表等自带线性机制时拒绝生成（`--force` 才越过，**本 skill 禁止加 `--force`**）。剧本门控（把 if/jump 路由链简化重写进原文件）是经验做法，需另行授权且可能丢前置 flag | 默认路线：只读 `analyze` / `lint` + 由 AI 按 `sandbox_linear_design.md` 配方直接写最小独立 `.rpy`（或接管原导航层调度器）；`add`/`modify` 仅作实验性参考兜底，不再为其加通用场景推导规则。`add` 产出的 `LM_STORY`/`LM_GATES` 必须 AI/人工定稿并用同版本引擎 `test` 实跑一段，不当现成轮子 |
-| `unify_name_translations.py` (v6) | 核心通用（不猜测变体，全靠外部 glossary）；残留 SKIP_FILES 默认名（项目根 `renpy_skip_files.json` 可覆盖）。`-t` 不再硬编码 `tl/schinese`：不传时从 `game/tl/` 推断唯一语言，多门语言直接报错要求指定（2026-12-15）。旧版 `unify_names_v2.py` 已移除。中文变体两步（`zh-discover`/`zh-apply`）只认「长度 ±1 且首/末字对齐」的字符证据，零字符重叠写法靠 AI `suggest` 且必须逐字可查 | 单语言项目可省 `--tl-dir`；多语言或想指定非唯一目标时显式传。术语表草稿先用 `names/make_glossary.py` 生成。zh-apply 默认要裁决标 `confirmed`，别用 `--auto` 跳过人工；落盘交给 `autotranslate apply`，不用本脚本的 `.fix_name_backup` |
-| `make_glossary.py` | v3 只做确定性取证：Character 定义人名 → 草稿 JSON；strings 配对/碰撞/出现次数 → 证据 JSONL 与报告。**术语资格不脚本判定**，AI 略读流程见 translation_workflow.md「术语表精读」。判据学自 LinguaGacha glossary 技能（身份=资格，频率只是证据）。缺 openpyxl 时默认 xlsx 降级只出 JSON + 警告（显式 `--xlsx`/`--finalize` 仍 fail-closed）。2026-11-23：`--glossary-allow`/自动探测把术语表 `dst=保留原文` 的专名从「未翻译」报告里豁免（AfterDark 实测 57→18） | 草稿直接喂 `names/apply_glossary_body.py`（快速批改）；需逐条审核/中文变体/回滚走 `unify_name_translations.py`；AI 判定后的定稿才合并进正式术语表 |
+| `linear_mode.py`（重工作流，提供 `analyze` / `lint` / `trace`）| 只读分析与体检，不再由脚本生成补丁；补丁形态、表驱动契约与已知失效模式见 `linear/README.md` | 默认路线：只读 `analyze` / `lint` + 由 AI 按 `sandbox_linear_design.md` 配方直接写最小独立 `.rpy`（或接管原导航层调度器）；表式补丁的 `LM_STORY`/`LM_GATES` 必须 AI/人工定稿并用同版本引擎 `test` 实跑一段 |
+| `unify_name_translations.py` (v7) | 只跑中文变体两步（`zh-discover`/`zh-apply`）；早期英文变体三步与 `--rollback` 已于 2026-12-28 移除，英文漏翻交给术语表 + `apply_glossary_body.py` / `autotranslate`。`-t` 不传时从 `game/tl/` 推断唯一语言，多门语言直接报错要求指定。中文变体只认「长度 ±1 且首/末字对齐」的字符证据，零字符重叠写法靠 AI `suggest` 且必须逐字可查 | 单语言项目可省 `--tl-dir`；多语言或想指定非唯一目标时显式传。术语表草稿先用 `names/make_glossary.py` 生成。zh-apply 默认要裁决标 `confirmed`，别用 `--auto` 跳过人工；落盘交给 `autotranslate apply` |
+| `make_glossary.py` | v3 只做确定性取证：Character 定义人名 → 草稿 JSON；strings 配对/碰撞/出现次数 → 证据 JSONL 与报告。**术语资格不脚本判定**，AI 略读流程见 translation_workflow.md「术语表精读」。判据学自 LinguaGacha glossary 技能（身份=资格，频率只是证据）。缺 openpyxl 时默认 xlsx 降级只出 JSON + 警告（显式 `--xlsx`/`--finalize` 仍 fail-closed）。2026-11-23：`--glossary-allow`/自动探测把术语表 `dst=保留原文` 的专名从「未翻译」报告里豁免（AfterDark 实测 57→18） | 草稿直接喂 `names/apply_glossary_body.py`（快速批改）；中文变体走 `unify_name_translations.py`（`zh-discover`/`zh-apply`）；AI 判定后的定稿才合并进正式术语表 |
 | `autotranslate.py` | 在线只有纯文本协议（模型出一行一句译文；`plain_text.py` 保护/还原标签与变量，行数不齐二分拆批），旧 JSON 输出开关已删除；`apply --input` 仍吃外部 JSON 文件回填。`{...}` 标签原样发模型，`[...]` 变量与 `\n` 用 `{{Pn}}` 保护。`DEFAULT_CONFIG` 不内置端点（`--api-url` 或环境变量 `RENPY_TRANSLATE_API_URL`），提示词偏 Galgame 翻译 | 定位为本机小模型（LM Studio）或自有 OpenAI 兼容 API 的初翻/补漏工具（与 AI 直接翻、外部工具并列三选一，见 `translation_workflow.md` §3.0）。端点与密钥走环境变量（`RENPY_TRANSLATE_API_URL` / `RENPY_TRANSLATE_API_KEY`）；目标语言用 `--target-language` 或 `RENPY_TRANSLATE_TARGET_LANGUAGE`；思考模型关思考（脚本默认带 `reasoning_effort="none"`） |
 | `sync_namebox_translation.py` | 默认目标 `script_translated.rpy`、术语表 `导出_术语表.xlsx` 是自家命名约定 | 永远先看试运行输出（默认不写，`--apply` 才落盘） |
 | `add_fonts.py` | 只认 setup_i18n 生成的 `fonts_common.rpy` 与 4 个自家 define 变量名 | 先跑 `setup_i18n.py`，否则拒绝写入是预期行为 |
 | `switch_default_language.py` | 依赖 setup_i18n 的 language_selector marker 注释格式 | 同上，配套使用 |
 | `fix_lang_button.py` | 只识别 `action Language("x")` 形态的语言按钮（含 `action [ Language(...) ]` 数组写法）；只注入/修复，不新建语言切换入口；按钮显式写明时可能读不到 | 默认试运行看报告；`--apply` 才落盘（自动 .bak）；无语言入口的项目先跑 setup_i18n；按钮文本只用字面量字符串才安全注入 |
-| `check_func_text.py` / `check_button_missing_translation.py` | `SCREEN_CALL_KW`（common.py）内置的 screen 名（`game_menu`/`heading`/`settings_item`/`tab_button`）同样非 Ren'Py 标准组件，是历史项目验证过的自定义调用名；游戏用其他自定义名时会漏报 | 放项目根目录的 `checks/renpy_screen_calls.json`（见 `.example`），**不要改代码**。注意只匹配**带括号的调用**（`heading("…")`），字面量 `heading "…"` 不属于此规则 |
+| `check_missing_translation.py` | `SCREEN_CALL_KW`（common.py）内置的 screen 名（`game_menu`/`heading`/`settings_item`/`tab_button`）同样非 Ren'Py 标准组件，是历史项目验证过的自定义调用名；游戏用其他自定义名时会漏报 | 放项目根目录的 `checks/renpy_screen_calls.json`（见 `.example`），**不要改代码**。注意只匹配**带括号的调用**（`heading("…")`），字面量 `heading "…"` 不属于此规则 |
 | `lint_report.py` / `lint_rpy.py` | 语言已参数化但仍默认 schinese | 非简中项目必须显式传 `-l <lang>`，否则检测不到条目 |
 
 ## 专用条目（当经验，不当工具）
 
-- `fix_missing_tags.py`：只作高置信映射修补（HTML/size/w/i/s）与 dry-run 人工清单生成。原先内置的 Tomori 系 `MANUAL_OVERRIDES` 行号表已全部清空（防跨游戏同名文件同行号误改）；确需逐条覆盖时用 `--overrides overrides.json`（格式 `{"相对文件:行号": [["查找", "替换"]]}`，键统一正斜杠路径）。结构性标签/插值还原优先 `tlcheck --fix --settle`（走 `checks/tag_repair.py` 以原文注释为真值）。默认人工清单落 `<游戏根>/.cache/fixtags_manual.json`。
-- 历史脚本 `unify_names_v2.py`、`fix_name_inconsistencies.py`（deprecated）已于 2026-10-03 移除：均绑定特定游戏角色表，人名统一一律用 `unify_name_translations.py` (v6)。
+- 历史脚本 `unify_names_v2.py`、`fix_name_inconsistencies.py`（deprecated）已于 2026-10-03 移除：均绑定特定游戏角色表，人名统一一律用 `unify_name_translations.py` (v6)。`fix_missing_tags.py`（`fixtags`）于 2026-12-28 移除：丢标签统一走 `tlcheck --fix --settle`。
 
 ## 写操作与下载安全网（现行口径）
 
-- 自研写入类统一要求：**默认 dry-run/试运行，`--apply` 落盘，首次写前 `.bak`（fail-closed，备份失败即停）+ 原子替换**，幂等可重跑。个别工具另有快照或 restore（`patch_android_tablet restore`、`unify_name_translations --rollback`），但没有跨工具统一一键回滚（见下节）。
+- 自研写入类统一要求：**默认 dry-run/试运行，`--apply` 落盘，首次写前 `.bak`（fail-closed，备份失败即停）+ 原子替换**，幂等可重跑。个别工具另有快照或 restore（`patch_android_tablet restore`），但没有跨工具统一一键回滚（见下节）。
 - `tl_check --fix` 回写会把 UTF-8 BOM 去掉（Ren'Py 不受影响）；`lint_report.py` / `lint_rpy.py` 默认 `-l schinese`，非简中项目显式传 `-l <lang>`。
 - **反编译无下载例外**：`scripts/unrpyc.py` 自 2026-12-27 起改为纯本地子进程薄桥接（只调本机 PATH 中的 `rpycdec` 或 `--unrpyc-script` 指定的本地文件），**不再下载源码、不再维护镜像与哈希表、不 import 第三方模块**；默认跳过已有 `.rpy`（`-c` 才覆盖）。缺工具返回退出码 `2` 并给安装提示。简单场景优先 AI 直接调外部 CLI（先 `--help`）或仓库外 `renpy-script-decompile` 技能。
 
@@ -71,7 +68,7 @@
 
 - **不保证游戏能跑**：所有只读检查只能证伪，不能证明「能跑通」；要实机 / `test` 跑一段才算（实验性功能的验证口径同此）。
 - **写入后不自动编译**：写类工具落盘后不会自动跑 SDK lint / compile；终验得自己跑（≥8.0：`cli.lint` / `cli.compile`；7.x 走游戏自带解释器）。
-- **没有统一一键回滚**：`.bak` 就在被改文件旁（首次写前生成、fail-closed），回滚 = 手工换回；个别工具自带 restore（`patch_android_tablet restore`、`unify_name_translations` 回滚）。
+- **没有统一一键回滚**：`.bak` 就在被改文件旁（首次写前生成、fail-closed），回滚 = 手工换回；个别工具自带 restore（`patch_android_tablet restore`）。
 - **写入前不做 round-trip 校验**：不会把要写的 .rpy 回读 parse 再比对；依赖各自的前置 validate + 写后跑 `tlcheck` / `all`。
 - **没有跨工具的失败总账**：`autotranslate` 的 failed + error 写在使用者缓存里；润色/审稿的批次进度已统一走 `state_ledger`（`state show --flow polish|review` 可查），但跨工具的机器检查报错仍需跑 `all` 汇总。
 - **语义质量没有自动判定**：对错译与语气把关仍靠人 / 模型对照原文审稿（`polish --mode review`），机器规则只做定位与结构校验（`tlcheck --score` 仅作只读记分参考）。

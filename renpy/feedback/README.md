@@ -13,7 +13,7 @@ python renpy-tools-cli.py feedback add \
   --kind misjudge --tool untranslated \
   --symptom "只扫 tl 目录，game/ 下写死的英文按钮不报" \
   --evidence "screens.rpy 里 Text() 硬编码，tl 无对应条目" \
-  --fix "先看 all --json 里 check_ui_text 的 counts"
+  --fix "先看 all --json 里 missing 的 counts"
 ```
 
 `--dry-run` 只校验不写。不合法一律拒收（fail-closed），不会写进半条。

@@ -93,8 +93,8 @@ class BaseChecker:
     takes = PROJECT
     #: 是否必须存在 game/tl/<lang> 才能给出有意义的报告。与 `takes` 正交：
     #: check_translation_integrity / check_charname_translation /
-    #: check_duplicate_translations / check_button_missing_translation 都吃
-    #: `<项目>`（takes=PROJECT），但缺 tl 目录时只会空转或报错
+    #: check_duplicate_translations 都吃 `<项目>`（takes=PROJECT），
+    #: 但缺 tl 目录时只会空转或报错
     #: （实测 rc=1/2/0/0），所以 requires_tl=True。门面据此跳过并提示先跑
     #: setup_i18n，替代旧的手写集合 NEEDS_TL_DIR。
     requires_tl = False

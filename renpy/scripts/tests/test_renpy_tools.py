@@ -6,7 +6,7 @@ test_renpy_tools.py — Ren'Py 翻译工具集单元测试
 覆盖核心解析逻辑:
   - check_untranslated: has_real_text / is_renpy_tag_line / strip_renpy_tags / scan_file
   - check_translation_integrity: check_pair (变量/标签/转义符检查)
-  - unify_name_translations: parse_blocks / _replace_name_in_dialogue
+  - unify_name_translations: is_name_reference / zh-discover / zh-apply
   - autotranslate: protect_rpy_tags / restore_rpy_tags / make_batches / parse_plain_response
   - rpy_syntax / tl_check / backup: 公共解析层、插值标志、原子写与 .bak
   - renpy-tools-cli: 参数透传、all 批次覆盖范围与 tl_dir 换算
@@ -1052,71 +1052,6 @@ class TestSourcePatchSafety(unittest.TestCase):
                 self.assertIn('"Hello"', stream.read())
 
 
-class TestMissingTagFixer(unittest.TestCase):
-    @staticmethod
-    def _load_fixer():
-        import importlib.util
-
-        path = os.path.join(_TRANSLATE, "fix_missing_tags.py")
-        spec = importlib.util.spec_from_file_location("fix_missing_tags", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-
-    def test_arbitrary_speaker_is_parsed_and_fixed(self):
-        fixer = self._load_fixer()
-        with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "test.rpy")
-            content = '    # mmc "{i}really{/i} important"\n    mmc "真的重要"\n'
-            with open(path, "w", encoding="utf-8") as stream:
-                stream.write(content)
-            with open(path, encoding="utf-8") as stream:
-                lines = stream.readlines()
-            issues = fixer.extract_tag_issues(lines, path, "test.rpy")
-            self.assertEqual(len(issues), 1)
-            category, new_cn, _confidence = fixer.classify_and_fix(issues[0])
-            self.assertEqual(category, "D_i_mapped")
-            self.assertEqual(new_cn, "{i}真的{/i}重要")
-            fixes, manual = fixer.apply_fixes(issues, tmp, dry_run=False)
-            self.assertEqual(len(fixes), 1)
-            self.assertEqual(manual, [])
-            with open(path, encoding="utf-8") as stream:
-                self.assertIn('mmc "{i}真的{/i}重要"', stream.read())
-            self.assertTrue(os.path.isfile(path + ".bak"))
-
-    @staticmethod
-    def _bare_issue(rel="chapters/ch1.rpy", line=2797, cn="看到它", en="{i}see{/i} it"):
-        return {
-            "file": rel, "line": line, "cn": cn, "en": en,
-            "missing_tags": ["i"], "has_html": False,
-            "italic_contents": [], "s_contents": [],
-        }
-
-    def test_no_builtin_project_line_overrides(self):
-        fixer = self._load_fixer()
-        category, _, _ = fixer.classify_and_fix(self._bare_issue())
-        self.assertEqual(category, "Z_manual")
-        custom = {("chapters/ch1.rpy", 2797): [("看到", "{i}看到{/i}")]}
-        category, new_cn, _ = fixer.classify_and_fix(
-            self._bare_issue(), overrides=custom
-        )
-        self.assertEqual(category, "F_override")
-        self.assertEqual(new_cn, "{i}看到{/i}它")
-
-    def test_load_overrides_json_normalizes_separators(self):
-        fixer = self._load_fixer()
-        with tempfile.TemporaryDirectory() as tmp:
-            cfg = os.path.join(tmp, "overrides.json")
-            with open(cfg, "w", encoding="utf-8") as stream:
-                json.dump({"chapters\\ch1.rpy:2797": [["看到", "{i}看到{/i}"]]}, stream)
-            loaded = fixer.load_overrides(cfg)
-            category, new_cn, _ = fixer.classify_and_fix(
-                self._bare_issue(rel="chapters/ch1.rpy"), overrides=loaded
-            )
-            self.assertEqual(category, "F_override")
-            self.assertEqual(new_cn, "{i}看到{/i}它")
-
-
 class TestUnrpycBridge(unittest.TestCase):
     @staticmethod
     def _load_bridge():
@@ -1470,9 +1405,7 @@ class TestUnifiedCli(unittest.TestCase):
         """
         cli = self._load_cli()
         for name in (
-            "ui",
-            "misuse",
-            "func",
+            "missing",
             "auto",
             "charname",
             "crash",
@@ -1480,7 +1413,6 @@ class TestUnifiedCli(unittest.TestCase):
             "label",
             "type",
             "duplicate",
-            "button",
             "untranslated",
         ):
             self.assertIn(name, cli.ALL_GROUP)
@@ -1505,7 +1437,7 @@ class TestUnifiedCli(unittest.TestCase):
 
             self.assertEqual(calls["untranslated"][0], tl)
             # 其余吃项目路径的检查器必须原样拿到项目路径，不能被误换算
-            self.assertEqual(calls["ui"][0], proj)
+            self.assertEqual(calls["missing"][0], proj)
             self.assertEqual(calls["crash"][0], proj)
 
     def test_all_skips_tl_checks_when_tl_dir_missing(self):
@@ -1527,7 +1459,7 @@ class TestUnifiedCli(unittest.TestCase):
             self.assertNotIn("integrity", calls)
             self.assertNotIn("charname", calls)
             # 不依赖翻译目录的检查仍要跑
-            self.assertIn("ui", calls)
+            self.assertIn("missing", calls)
             self.assertIn("crash", calls)
             self.assertIn("label", calls)
 
@@ -1550,249 +1482,7 @@ class TestUnifiedCli(unittest.TestCase):
 
 
 # ============================================================================
-# unify_name_translations 测试 (parse_blocks + _replace_name_in_dialogue)
-# ============================================================================
-
-
-class TestParseBlocks(unittest.TestCase):
-    def test_dialogue_block(self):
-        """c_xxx 对话块"""
-        lines = [
-            '# c_mc "Hello world"',
-            'c_mc "你好世界"',
-        ]
-        # 需要动态导入，因为模块名含中文
-        unify = _import_unify()
-        blocks = unify.parse_blocks(lines)
-        self.assertEqual(len(blocks), 1)
-        self.assertEqual(blocks[0]["en"], 'c_mc "Hello world"')
-        self.assertEqual(blocks[0]["cn"], "你好世界")
-
-    def test_narration_block(self):
-        """纯叙述块"""
-        lines = [
-            '# "It was a dark night."',
-            '"那是一个黑暗的夜晚。"',
-        ]
-        unify = _import_unify()
-        blocks = unify.parse_blocks(lines)
-        self.assertEqual(len(blocks), 1)
-        self.assertIn("dark night", blocks[0]["en"])
-        self.assertEqual(blocks[0]["cn"], "那是一个黑暗的夜晚。")
-
-    def test_old_new_block(self):
-        """old/new strings 块"""
-        lines = [
-            '    old "Save Game"',
-            '    new "保存游戏"',
-        ]
-        unify = _import_unify()
-        blocks = unify.parse_blocks(lines)
-        self.assertEqual(len(blocks), 1)
-        self.assertEqual(blocks[0]["en"], "Save Game")
-        self.assertEqual(blocks[0]["cn"], "保存游戏")
-
-    def test_multiple_blocks(self):
-        lines = [
-            '# c_a "Hello"',
-            'c_a "你好"',
-            '# c_b "Goodbye"',
-            'c_b "再见"',
-        ]
-        unify = _import_unify()
-        blocks = unify.parse_blocks(lines)
-        self.assertEqual(len(blocks), 2)
-
-    def test_empty_lines_between(self):
-        """注释和译文之间有空行"""
-        lines = [
-            '# "Hello"',
-            "",
-            '"你好"',
-        ]
-        unify = _import_unify()
-        blocks = unify.parse_blocks(lines)
-        self.assertEqual(len(blocks), 1)
-
-    def test_escaped_quote_is_not_truncated(self):
-        lines = [
-            r'    # c_mc "Tomori said \"hello\""',
-            r'    c_mc "秀说\"你好\""',
-        ]
-        unify = _import_unify()
-        blocks = unify.parse_blocks(lines)
-        self.assertEqual(len(blocks), 1)
-        self.assertEqual(blocks[0]["en"], r'c_mc "Tomori said \"hello\""')
-        self.assertEqual(blocks[0]["cn"], '秀说"你好"')
-        new_line, count = unify._replace_name_in_dialogue(lines[1], "秀说", "灯里")
-        self.assertEqual(count, 1)
-        self.assertEqual(new_line, r'    c_mc "灯里\"你好\""')
-
-    def test_translate_header_skip(self):
-        """跳过 translate schinese xxx: 声明行"""
-        lines = [
-            "translate schinese block_1:",
-            "",
-            '    # "Hello"',
-            '    "你好"',
-        ]
-        unify = _import_unify()
-        blocks = unify.parse_blocks(lines)
-        self.assertEqual(len(blocks), 1)
-
-    def test_skip_interleaved_comments(self):
-        """注释行后紧跟续注释行，不应把续注释当翻译行"""
-        lines = [
-            "# game/script.rpy:42",
-            '    # e "Hello, [name]!"',
-            '    e "你好，[name]！"',
-        ]
-        unify = _import_unify()
-        blocks = unify.parse_blocks(lines)
-        self.assertEqual(len(blocks), 1)
-        # 翻译内容应来自 e "..." 行，而非注释行
-        self.assertEqual(blocks[0]["cn"], "你好，[name]！")
-
-
-class TestReplaceNameInDialogue(unittest.TestCase):
-    def test_replace_in_speaker_line(self):
-        """speaker 简写对话行替换（e "..." / m "..." 等格式）"""
-        unify = _import_unify()
-        line = '    e "修，你好吗？"'
-        new_line, count = unify._replace_name_in_dialogue(line, "修", "秀")
-        self.assertEqual(count, 1)
-        self.assertIn("秀", new_line)
-        self.assertNotIn("修", new_line)
-        # 保留 speaker 前缀
-        self.assertTrue(new_line.startswith('    e "'))
-
-    def test_replace_in_speaker_line_cjk_boundary(self):
-        """speaker 简写行的 CJK 边界保护"""
-        unify = _import_unify()
-        line = '    m "去休息一下"'
-        new_line, count = unify._replace_name_in_dialogue(line, "修", "秀")
-        self.assertEqual(count, 0)
-        self.assertEqual(new_line, line)
-
-    def test_replace_in_c_xxx_line(self):
-        """c_xxx 对话行替换（名字后跟标点，不触发 CJK 边界保护）"""
-        unify = _import_unify()
-        line = '    c_mc "修，你好"'
-        new_line, count = unify._replace_name_in_dialogue(line, "修", "秀")
-        self.assertEqual(count, 1)
-        self.assertIn("秀", new_line)
-        self.assertNotIn("修", new_line)
-
-    def test_replace_in_narration_line(self):
-        """叙述行替换（名字后跟标点）"""
-        unify = _import_unify()
-        line = '    "修走了过来"'
-        # "修" 后跟 "走"(CJK)，边界保护触发 -> 不替换
-        new_line, count = unify._replace_name_in_dialogue(line, "修", "秀")
-        self.assertEqual(count, 0)
-        # 改用名字后跟标点的场景
-        line2 = '    "修，别走"'
-        new_line2, count2 = unify._replace_name_in_dialogue(line2, "修", "秀")
-        self.assertEqual(count2, 1)
-        self.assertIn("秀", new_line2)
-
-    def test_replace_in_new_line(self):
-        """new 译文行替换（名字后跟标点）"""
-        unify = _import_unify()
-        line = '    new "修的房间"'
-        # "修" 后跟 "的"(CJK)，边界保护触发 -> 不替换
-        new_line, count = unify._replace_name_in_dialogue(line, "修", "秀")
-        self.assertEqual(count, 0)
-        # 改用名字后跟标点的场景
-        line2 = '    new "修·笔记"'
-        new_line2, count2 = unify._replace_name_in_dialogue(line2, "修", "秀")
-        self.assertEqual(count2, 1)
-
-    def test_cjk_boundary_protection(self):
-        """CJK 边界保护: 修 前后是 CJK 时不替换"""
-        unify = _import_unify()
-        # "休息" 中 "修" 前无字后有 CJK -> 不替换
-        line = '    c_mc "去休息一下"'
-        new_line, count = unify._replace_name_in_dialogue(line, "修", "秀")
-        self.assertEqual(count, 0)
-        self.assertEqual(new_line, line)
-
-    def test_no_match(self):
-        """无匹配返回原行"""
-        unify = _import_unify()
-        line = '    c_mc "你好"'
-        new_line, count = unify._replace_name_in_dialogue(line, "修", "秀")
-        self.assertEqual(count, 0)
-        self.assertEqual(new_line, line)
-
-    def test_non_dialogue_line(self):
-        """非对话行不替换"""
-        unify = _import_unify()
-        line = "translate schinese block_1:"
-        new_line, count = unify._replace_name_in_dialogue(line, "修", "秀")
-        self.assertEqual(count, 0)
-        self.assertEqual(new_line, line)
-
-    def test_first_match_only(self):
-        """只替换首次出现（名字后跟标点避免 CJK 边界保护）"""
-        unify = _import_unify()
-        line = '    c_mc "修修，你好"'
-        new_line, count = unify._replace_name_in_dialogue(line, "修修", "秀")
-        self.assertEqual(count, 1)
-
-    def test_long_name_no_boundary_check(self):
-        """长名 (>2字) 不做 CJK 边界检查"""
-        unify = _import_unify()
-        line = '    "伊卡里来了"'
-        new_line, count = unify._replace_name_in_dialogue(line, "伊卡里", "伊卡莉")
-        self.assertEqual(count, 1)
-        self.assertIn("伊卡莉", new_line)
-
-
-# ============================================================================
-# TestParseBlocksSourcePath — 源文件路径跳过
-# ============================================================================
-
-
-class TestParseBlocksSourcePath(unittest.TestCase):
-    """parse_blocks 必须跳过 # game/xxx.rpy:23 源路径注释行"""
-
-    def test_skip_source_path(self):
-        """源路径注释不被当作英文原文"""
-        lines = [
-            "# game/events/tomori.rpy:23",
-            "translate schinese block_1:",
-            '    # "And apparently Tomori works here now?"',
-            '    "而且显然灯里现在在这里工作？"',
-        ]
-        unify = _import_unify()
-        blocks = unify.parse_blocks(lines)
-        self.assertEqual(len(blocks), 1)
-        self.assertIn("apparently Tomori", blocks[0]["en"])
-        self.assertNotIn("game/events", blocks[0]["en"])
-
-    def test_skip_multiple_source_paths(self):
-        """连续多个源路径注释都被跳过"""
-        lines = [
-            "# game/events/nami.rpy:10",
-            "translate schinese block_a:",
-            '    # "Nami is here."',
-            '    "奈美在这里。"',
-            "",
-            "# game/events/nami.rpy:11",
-            "translate schinese block_b:",
-            '    # "Nami left."',
-            '    "奈美离开了。"',
-        ]
-        unify = _import_unify()
-        blocks = unify.parse_blocks(lines)
-        self.assertEqual(len(blocks), 2)
-        self.assertIn("Nami is here", blocks[0]["en"])
-        self.assertIn("Nami left", blocks[1]["en"])
-
-
-# ============================================================================
-# TestIsNameReference — 角色名引用检测
+# unify_name_translations 测试 (is_name_reference + zh-discover / zh-apply)
 # ============================================================================
 
 
@@ -1843,199 +1533,6 @@ class TestIsNameReference(unittest.TestCase):
 # ============================================================================
 # TestStep1Collect — Step 1 收集流程
 # ============================================================================
-
-
-class TestStep1Collect(unittest.TestCase):
-    """step1_collect 端到端测试"""
-
-    def test_collect_name_refs(self):
-        """收集应记录所有角色名引用，不做分类"""
-        import tempfile
-
-        glossary = {"Tomori": "灯里", "Nami": "奈美"}
-        lines = [
-            "# game/events/test.rpy:1",
-            "translate schinese block_1:",
-            '    # "Tomori is here."',
-            '    "灯里在这里。"',
-            "",
-            "# game/events/test.rpy:2",
-            "translate schinese block_2:",
-            '    # "Nami said hello to Tomori."',
-            '    "奈美对Tomori说了你好。"',
-            "",
-            "# game/events/test.rpy:3",
-            "translate schinese block_3:",
-            '    # "Tomori smiled."',
-            '    "她笑了。"',
-        ]
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tl_dir = os.path.join(tmpdir, "tl", "schinese")
-            os.makedirs(tl_dir)
-            with open(os.path.join(tl_dir, "test.rpy"), "w", encoding="utf-8") as f:
-                f.write("\n".join(lines))
-            out_path = os.path.join(tmpdir, "collection.json")
-
-            unify = _import_unify()
-            result = unify.step1_collect(glossary, tl_dir, out_path)
-
-            # 收集到 4 条角色名引用（Tomori ×3 + Nami ×1）
-            self.assertEqual(result["total_name_refs"], 4)
-            self.assertEqual(result["total_blocks"], 3)
-
-            # 验证引用数据结构（不做分类判断）
-            tomori_refs = [r for r in result["refs"] if r["en_name"] == "Tomori"]
-            self.assertEqual(len(tomori_refs), 3)
-            for ref in tomori_refs:
-                self.assertNotIn("status", ref)  # 收集阶段不分类
-                self.assertEqual(ref["standard"], "灯里")
-
-            nami_refs = [r for r in result["refs"] if r["en_name"] == "Nami"]
-            self.assertEqual(len(nami_refs), 1)
-
-            # 术语表也应保存
-            self.assertEqual(result["glossary"], glossary)
-
-
-class TestStep2Classify(unittest.TestCase):
-    """step2_classify 端到端测试"""
-
-    def test_variant_grouping(self):
-        """分类应正确发现变体并按角色名归组"""
-        import tempfile
-
-        glossary = {"Tomori": "灯里", "Nami": "奈美"}
-        lines = [
-            "# game/events/test.rpy:1",
-            "translate schinese block_1:",
-            '    # "Tomori is here."',
-            '    "灯里在这里。"',  # ok
-            "",
-            "# game/events/test.rpy:2",
-            "translate schinese block_2:",
-            '    # "Nami said hello to Tomori."',
-            '    "奈美对Tomori说了你好。"',  # Tomori 英文变体
-            "",
-            "# game/events/test.rpy:3",
-            "translate schinese block_3:",
-            '    # "Tomori smiled."',
-            '    "托莫里笑了。"',  # Tomori 中文变体
-        ]
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tl_dir = os.path.join(tmpdir, "tl", "schinese")
-            os.makedirs(tl_dir)
-            with open(os.path.join(tl_dir, "test.rpy"), "w", encoding="utf-8") as f:
-                f.write("\n".join(lines))
-            collection_path = os.path.join(tmpdir, "collection.json")
-            classification_path = os.path.join(tmpdir, "classification.json")
-
-            unify = _import_unify()
-            # Step 1: 收集
-            unify.step1_collect(glossary, tl_dir, collection_path)
-            # Step 2: 分类
-            result = unify.step2_classify(collection_path, classification_path)
-
-            names = result["names"]
-
-            # v6 严格模式：Tomori 3 refs -> 1 ok + 1 英文变体 + 1 omitted。
-            # 中文“托莫里”不做高误报滑窗猜测，应留给人工/LLM 审核。
-            t = names["Tomori"]
-            self.assertEqual(t["ok_count"], 1)
-            self.assertIn("Tomori", t["variants"])
-            self.assertEqual(t["variants"]["Tomori"]["count"], 1)
-            self.assertNotIn("托莫里", t["variants"])
-            self.assertEqual(t["omitted_count"], 1)
-            self.assertEqual(t["omitted_refs"][0]["cn_text"], "托莫里笑了。")
-
-            # Nami: 1 ref -> 1 ok
-            n = names["Nami"]
-            self.assertEqual(n["ok_count"], 1)
-            self.assertEqual(len(n["variants"]), 0)
-
-            # 汇总
-            self.assertEqual(result["totals"]["ok"], 2)
-            self.assertEqual(result["totals"]["variant_occurrences"], 1)
-            self.assertEqual(result["totals"]["variant_kinds"], 1)
-            self.assertEqual(result["totals"]["omitted"], 1)
-
-    def test_english_variant(self):
-        """译文保留英文名时应识别为变体"""
-        import tempfile
-
-        glossary = {"Tomori": "灯里"}
-        lines = [
-            '# "Tomori is here."',
-            '"Tomori在这里。"',
-        ]
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tl_dir = os.path.join(tmpdir, "tl", "schinese")
-            os.makedirs(tl_dir)
-            with open(os.path.join(tl_dir, "test.rpy"), "w", encoding="utf-8") as f:
-                f.write("\n".join(lines))
-            collection_path = os.path.join(tmpdir, "collection.json")
-            classification_path = os.path.join(tmpdir, "classification.json")
-
-            unify = _import_unify()
-            unify.step1_collect(glossary, tl_dir, collection_path)
-            result = unify.step2_classify(collection_path, classification_path)
-
-            t = result["names"]["Tomori"]
-            self.assertEqual(t["ok_count"], 0)
-            self.assertIn("Tomori", t["variants"])
-            self.assertEqual(t["variants"]["Tomori"]["count"], 1)
-            occ = t["variants"]["Tomori"]["occurrences"][0]
-            self.assertIn("file", occ)
-            self.assertIn("line", occ)
-            self.assertIn("cn_text", occ)
-
-
-class TestStepAliases(unittest.TestCase):
-    """--step 编号/名称别名归一（十七轮：与仓库多入口脚本的命名风格对齐）"""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.mod = _import_unify()
-
-    def test_named_steps(self):
-        """collect/classify/unify 分别映射到 1/2/3"""
-        self.assertEqual(self.mod.normalize_step("collect"), 1)
-        self.assertEqual(self.mod.normalize_step("classify"), 2)
-        self.assertEqual(self.mod.normalize_step("unify"), 3)
-
-    def test_numeric_steps_still_accepted(self):
-        """编号保留兼容旧命令行"""
-        self.assertEqual(self.mod.normalize_step("1"), 1)
-        self.assertEqual(self.mod.normalize_step("2"), 2)
-        self.assertEqual(self.mod.normalize_step("3"), 3)
-
-    def test_none_means_run_all(self):
-        self.assertIsNone(self.mod.normalize_step(None))
-
-    def test_alias_table_is_total(self):
-        """别名表闭合：choices 暴露的每个取值都能归一，编号与名称指向同一步。
-
-        2026-11-07 扩表：中文变体是独立的第 4/5 步，不并入默认三步，所以
-        是加别名而不是重编号——1/2/3 的旧命令行必须继续可用。
-        """
-        self.assertEqual(
-            self.mod.STEP_ALIASES,
-            {
-                "1": 1,
-                "2": 2,
-                "3": 3,
-                "collect": 1,
-                "classify": 2,
-                "unify": 3,
-                "4": 4,
-                "zh": 4,
-                "zh-discover": 4,
-                "5": 5,
-                "zh-apply": 5,
-            },
-        )
-        # 每个取值都必须能归一（防"表里加了、choices 没接"的漏挂）
-        for key, expected in self.mod.STEP_ALIASES.items():
-            self.assertEqual(self.mod.normalize_step(key), expected)
 
 
 # ============================================================================
@@ -2548,14 +2045,6 @@ translate schinese say_b:
         self.assertEqual(first["char"], "e")
         self.assertIn("露西", entries[0]["trans"] + entries[1]["trans"])
         self.assertNotIn("露希", entries[0]["trans"] + entries[1]["trans"])
-
-    def test_step_aliases_cover_zh_steps(self):
-        unify = _import_unify()
-        self.assertEqual(unify.normalize_step("zh"), 4)
-        self.assertEqual(unify.normalize_step("4"), 4)
-        self.assertEqual(unify.normalize_step("zh-discover"), 4)
-        self.assertEqual(unify.normalize_step("zh-apply"), 5)
-        self.assertEqual(unify.normalize_step("5"), 5)
 
 
 # ============================================================================

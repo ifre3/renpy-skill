@@ -186,7 +186,7 @@ def run_check(game_dir, tl_dir, lang, out=sys.stdout):
                   "  renpy.py <项目> translate <lang> --ascii\n"
                   "生成缺失骨架后再走翻译管线，或用 AiNiee 等工具补齐。\n"
                   "注意：screen 里 `text \"...\"` 形式的 HUD/按钮（如 Day [totaldays]）\n"
-                  "即便补了 tl 骨架也不会生效，必须先加 _()（见 check_ui_text 的 BUG 段）。\n")
+                  "即便补了 tl 骨架也不会生效，必须先加 _()（见 missing 的 BUG 段）。\n")
     else:
         out.write("\n[OK] 缺口文件里没有可译文本（只有素材/界面引用），不算翻译缺口。\n")
     return 1 if hint_total > 0 else 0

@@ -49,7 +49,7 @@ python renpy-tools-cli.py state show <项目> [--flow 名]  # 长流程跨会话
 
 ## 写入安全网与回填契约
 
-- **备份与原子写**：自研修改已有文件的工具在首次写入前备份同目录 `.bak`（只首次生成，后续不覆盖，保留最原始版本）；**fail-closed**——备份失败即停止写入；写盘用原子替换，避免中断留下半个文件。恢复：`Copy-Item script.rpy.bak script.rpy -Force`。`unify_name_translations.py` 另有整目录 `.fix_name_backup/` 快照（只管它自己的 unify 步骤，正式落盘优先走 `autotranslate apply`）。
+- **备份与原子写**：自研修改已有文件的工具在首次写入前备份同目录 `.bak`（只首次生成，后续不覆盖，保留最原始版本）；**fail-closed**——备份失败即停止写入；写盘用原子替换，避免中断留下半个文件。恢复：`Copy-Item script.rpy.bak script.rpy -Force`。人名统一类脚本只产出 apply 批次 JSON，落盘统一走 `autotranslate apply`。
 - **写入类三连验证（改工具源码后）**：在样例游戏上按「试运行（核对改动清单）→ `--apply` 落盘（确认 `.bak` 生成）→ 用 `.bak` 回滚后再跑试运行」验证。各工具自身不自动跑 SDK lint/compile，写完要自己跑终验。
 - **回填安全规则**（`autotranslate.py apply`）：
   - 核对**行号处的原文、目标角色、目标为空**三者，不凭「附近几行」写入；`--input` 不给 `line` 时按 `orig` 在该文件内唯一匹配定位，多处匹配拒写并列候选行号。
@@ -69,7 +69,7 @@ python renpy-tools-cli.py state show <项目> [--flow 名]  # 长流程跨会话
 
 - 检查器在模块顶层声明 `CHECKER`（`name` / `summary` / `takes` / `requires_tl`，契约层 `shared/base_checker.py`）；门面的名称、简介、参数换算由它派生，「子命令名 → 脚本路径」只在 `shared/tool_registry.py` 的 `TOOL_SCRIPTS` 维护。
 - **只读红线**：检查器全部只读，唯一例外是用户显式点名的导出（`check_untranslated --csv`、`check_charname_translation --stub`）；`tl_check --fix` 等写入开关须用户明确要求才传。
-- 具体检查器的误报边界（`label`、`tlcheck` 术语表自动探测、`lint_rpy` 等）见 [checks/README.md](checks/README.md)。正则/统计类工具（`analyze`、`label`、`check_assets`、`check_scene_term_drift`）只给线索或证伪，结论要交叉验证；测试覆盖以 `scripts/tests/` 实际用例为准。
+- 具体检查器的误报边界（`label`、`tlcheck` 术语表自动探测、`lint_rpy` 等）见 [checks/README.md](checks/README.md)。正则/统计类工具（`analyze`、`label`、`check_assets`）只给线索或证伪，结论要交叉验证；测试覆盖以 `scripts/tests/` 实际用例为准。
 
 ## 维护与测试
 

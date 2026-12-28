@@ -63,7 +63,7 @@ class TestScreenCallKwConfig(_LoaderCase):
 
         回归背景：外置 JSON 时曾把默认收窄到只剩 game_menu，导致
         heading / settings_item / tab_button 三类调用静默失效——
-        `func` 子命令对这类游戏报不出东西，且没有任何提示。
+        `missing` 子命令对这类游戏报不出东西，且没有任何提示。
         收窄必须是「加」而不是「减」：增量的部分交给 JSON。
         """
         common = self.reload(self.MOD)

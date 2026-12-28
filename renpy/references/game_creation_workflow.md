@@ -17,7 +17,7 @@
 
 ## 2. 项目骨架
 
-- **有 SDK（优先）**：用启动器新建项目取模板壳（完整 gui/screens/options），再叠加本 skill 的 `setup_fonts.py`（中文字体）按需配置
+- **有 SDK（优先）**：用启动器新建项目取模板壳（完整 gui/screens/options），中文字体按 `setup_i18n.py --font-mode` / `fonts` 子命令（add_fonts.py）接入
 - **无 SDK**：手写最小可跑集——`game/script.rpy`（含 start label）+ 基础 say 屏幕；后续装上 SDK 再补全 GUI，不做阻塞
 - 全程用 `python scripts/sdk/cli.py <项目> lint` 把关；版本坑查 [renpy_gotchas.md](renpy_gotchas.md)（define vs default 存档语义、缩进只数空格）
 - **用户已有 GUI 工作室项目**（如 GenPy，见 [community_playbook.md](community_playbook.md) 工具表）：就是标准 Ren'Py 项目（`game/script.rpy` / `options.rpy`），直接按本流程接；根目录/项目里的 `.genpy` 是编辑器元数据，不参与运行、不用改也不用删

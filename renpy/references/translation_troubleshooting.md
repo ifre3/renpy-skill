@@ -67,7 +67,7 @@
 
 **现象**：名字框或 `[name]` 插值显示原文，但 strings 里明明有翻译。
 **原因**：`[变量名]` 插值结果**默认不再翻译**，需 `[变量名!t]` 让插值结果再走一次翻译。
-**发现**：`misuse` 子命令；运行期表现仍需抽查。
+**发现**：`missing` 子命令；运行期表现仍需抽查。
 **修复**：需要翻译的插值写 `text "[hero_name!t]"`。注意 `Character("Hina")` 字面量名字走 strings 捕获，而 `[变量]` 插值名字要 `!t`。
 
 ### 2.2 翻译块中的 `old` 字符串有大小写或标点差异
@@ -85,7 +85,7 @@
 ### 2.4 `screen` 纯文本已自动捕获，别重复包 `_()`
 
 **现象**：screen 里 `textbutton _("Play")` 显示异常或工具报提示。
-**原因**：screen 里 `text "Play"` / `textbutton "Play"` 这类**纯字面量**本身就会被 Ren'Py 自动捕获进字符串翻译；多包一层 `_()` 属画蛇添足（`ui` 子命令对纯字面量 `_()` 报 INFO 提示）。注意区分：**含插值/变量的字符串**（`"Day [totaldays]"`）或动态表达式仍需按 §6/工作流 §5b.1 处理，并配 strings 条目。
+**原因**：screen 里 `text "Play"` / `textbutton "Play"` 这类**纯字面量**本身就会被 Ren'Py 自动捕获进字符串翻译；多包一层 `_()` 属画蛇添足（`missing` 子命令对纯字面量报 INFO 提示）。注意区分：**含插值/变量的字符串**（`"Day [totaldays]"`）或动态表达式仍需按 §6/工作流 §5b.1 处理，并配 strings 条目。
 **修复**：纯字面量去掉多余 `_()`，直接写 `textbutton "Play":` 并确保 strings 里有该 `old`。
 
 ### 2.5 升到 8.6 后声音块的译文失效（翻译 ID 变了）
@@ -120,7 +120,7 @@
 
 ### 4.1 `{tag}` 在翻译中被破坏
 
-`{b}`、`{color=...}` 等标签被删、改或括号错位。用 `integrity` 子命令（或 `tlcheck`）检查标签配对；结构性标签损坏优先 `tlcheck --fix --settle`（按原文还原结构），`fixtags` 仅作高置信映射修补（默认不内置项目行号表，外部表走 `--overrides`，低置信只列清单人工判）。
+`{b}`、`{color=...}` 等标签被删、改或括号错位。用 `integrity` 子命令（或 `tlcheck`）检查标签配对；结构性标签损坏走 `tlcheck --fix --settle`（按原文还原结构），低置信条目按报告逐条人工判。
 
 ### 4.2 `\n` 换行符不一致
 
@@ -167,11 +167,11 @@
 
 ### 6.2 `renpy.input()`/`renpy.notify()` 中的文本
 
-参数不被自动捕获：`renpy.notify(_("Achievement unlocked!"))`。用 `func` 子命令检测。`_()` 必须在运行期调用而非 `init python` 里预存。
+参数不被自动捕获：`renpy.notify(_("Achievement unlocked!"))`。用 `missing` 子命令检测。`_()` 必须在运行期调用而非 `init python` 里预存。
 
 ### 6.3 screen 中属性值文本
 
-`textbutton "Play"` 标签会自动捕获；`tooltip`、字典属性值、非纯文本参数不一定自动捕获。用 `ui`（缺 `_()`）与 `button`（按钮文本未被 strings 捕获）子命令排查。注意与 §2.4 区分：纯 `text`/`textbutton` 字面量本身进 strings，别重复包 `_()` 又忘了 strings 条目。
+`textbutton "Play"` 标签会自动捕获；`tooltip`、字典属性值、非纯文本参数不一定自动捕获。用 `missing` 子命令（UI 缺 `_()` / 按钮未捕获 / 函数调用 / 翻译标志一并查）排查。注意与 §2.4 区分：纯 `text`/`textbutton` 字面量本身进 strings，别重复包 `_()` 又忘了 strings 条目。
 
 ### 6.4 对话框边角料文本
 
@@ -199,11 +199,11 @@ NVL 内置翻页提示字符串走引擎内部定义，必要时在 `translate <
 
 ### 7.1 同一人名在不同文件中有不同翻译
 
-多人/多批翻译无统一术语表，或同一角色在不同语言块重复写了不一致的 `old`。建 `glossary.json` 后用 `termlock` 查漂移、`unify_name_translations.py` 统一；中文↔中文分歧走 `--step zh-discover` → AI 裁决 → `--step zh-apply`（见 [translation_workflow.md](translation_workflow.md) §2.6）。
+多人/多批翻译无统一术语表，或同一角色在不同语言块重复写了不一致的 `old`。建 `glossary.json` 后用 `termlock` 查漂移，改译名走 `names/apply_glossary_body.py` 产出 apply 批次 JSON（统一经 `autotranslate apply` 落盘）；中文↔中文分歧走 `unify_name_translations.py --step zh-discover` → AI 裁决 → `--step zh-apply`（见 [translation_workflow.md](translation_workflow.md) §2.6）。
 
 ### 7.2 角色名变体未被识别
 
-`Hina` / `hina` / `Hina-chan` 等是完全不同的字符串，各自需要独立翻译条目。用 `unify_name_translations.py` 变体发现 + 人工审核，把所有正式写法登进术语表（`src` 大小写敏感仅在有真实碰撞时开启）。
+`Hina` / `hina` / `Hina-chan` 等是完全不同的字符串，各自需要独立翻译条目。把所有正式写法登进术语表（`src` 大小写敏感仅在有真实碰撞时开启），正文残留英文/错名用 `termlock` 查、`apply_glossary_body.py` 批量统一。
 
 ---
 
@@ -278,8 +278,8 @@ python scripts/renpy-tools-cli.py fontcheck <项目> -l schinese
 2. **看目录与文件**：文件在 `game/tl/<当前语言>/` 下吗？块头是 `translate <当前语言> ...` 吗？当前游戏语言真是该语言码吗（`langcheck`）？
 3. **看文本走哪条翻译路径**：
    - 对话/选项（TranslateBlock）→ 找对应 `translate <lang> <id>:` 块在不在、是否成了孤儿（`tlcheck --stale`）→ 没有则 `tlcoverage` + 生成骨架。
-   - 名字/UI 字符串（TranslateString）→ `strings` 里有没有 `old`，`old` 是否与最终文本逐字一致（含大小写、标点、前后缀、无重复）→ `duplicate` / `charname` / `button` 辅助查。
-   - Python 动态文本 / `notify` / `input` → 运行期有没有 `_()`（别在 `init python` 里提前 `_()`）→ `_` 有没有被 `for _ in` 遮蔽（`crash`）→ 变量插值 `[name]` 是否需 `[name!t]`（`misuse`）。
+   - 名字/UI 字符串（TranslateString）→ `strings` 里有没有 `old`，`old` 是否与最终文本逐字一致（含大小写、标点、前后缀、无重复）→ `duplicate` / `charname` / `missing` 辅助查。
+   - Python 动态文本 / `notify` / `input` → 运行期有没有 `_()`（别在 `init python` 里提前 `_()`）→ `_` 有没有被 `for _ in` 遮蔽（`crash`）→ 变量插值 `[name]` 是否需 `[name!t]`（`missing`）。
 4. **看是否命中已知机制**：纯 `text "Play"` 字面量看 strings 条目而非重复 `_()`；`developer = True` 下看有没有黄色下划线判断翻译是否已生效；有译文仍方块按 §9.2 / §9.3 分流。
 5. 上面都过完仍复现 → 进游戏实跑最小复现路径，别只靠静态脚本连跑。
 
@@ -292,8 +292,8 @@ python scripts/renpy-tools-cli.py fontcheck <项目> -l schinese
 | 问题 | 子命令（`python scripts/renpy-tools-cli.py <子命令> <项目>`） |
 |------|------|
 | 崩溃风险 / `_` 遮蔽 / 类型隐患 | `crash` / `type` |
-| UI 文本缺 `_()` / 按钮未捕获 / 函数文本 | `ui` / `button` / `func` |
-| 翻译函数误用（缺 `!t` 等）/ 名字交叉核对 | `misuse` / `auto` |
+| UI 文本缺 `_()` / 按钮未捕获 / 函数文本 / 翻译标志误用 | `missing` |
+| 名字交叉核对 | `auto` |
 | 角色名完整性 / 名字框同步 | `charname` / `namebox` |
 | 标签与变量结构完整性 / 格式 lint | `integrity` / `fmtlint` |
 | 重复 `old` / 未翻译空译 | `duplicate` / `untranslated` |

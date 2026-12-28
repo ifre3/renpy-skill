@@ -7,9 +7,7 @@
 | `setup_i18n.py` | 多语言基础设施（生成 tl/ 目录、语言 Screen、字体配置） |
 | `switch_default_language.py` | 切换默认语言 |
 | `fix_lang_button.py` | 修复语言按钮写死 / 缺目标语言项（默认试运行，`--apply` 落盘） |
-| `add_fonts.py` | 字体添加：复制到 fonts/ + 更新字体配置 |
-| `setup_fonts.py` | 字体适配（detect / config / fallback / list） |
-| `add_performance_panel.py` | 可调节性能面板，`--remove` 移除 |
+| `add_fonts.py`（`fonts` 子命令） | 字体接入：复制到 game/fonts/ + 更新 `fonts_common.rpy` 引用（唯一字体入口） |
 | `remove_translated.py` | 移除文件名 `_translated` 重复后缀 |
 | `urm_install.py` | URM 安装/卸载/体检（不代下载，`--apply` 才落盘） |
 | `patch_android_tablet.py`(.bat) | 安卓平板适配补丁（须拷入 SDK 内运行；按实际阈值匹配，兼容 8.5 的 6 英寸与 8.6 的 6.95 英寸） |

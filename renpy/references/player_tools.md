@@ -107,7 +107,7 @@ rpycdec / unrpyc 对 8.6 新结构未实测；失败就回退另一个工具或 
 | 回看已过剧情 / 场景重放、选隐藏或锁定选项 | **URM** | 其场景重放基于看过的 **label**，不是看过的**图片** |
 | 改变量 / 冻结数值 / 看隐藏 if 路径 | **URM** | 实时生效，不写文件 |
 | 改角色**显示名**（不改资料库） | **URM** | 运行时生效 |
-| 改角色**资料库译名**（全局永久，含 tl 文件） | `scripts/names/unify_name_translations.py` | 改文件，带三步审核 + 整目录回滚快照 |
+| 改角色**资料库译名**（全局永久，含 tl 文件） | `scripts/names/apply_glossary_body.py`（或中文变体 `unify_name_translations.py`） | 产出 apply 批次 JSON，经 `autotranslate apply` 落盘（`.bak` 回滚） |
 | 修存档里的进度 | **URM** 存档管理，或编辑 `persistent`（同目录、无扩展名，rpycdec save extract 同样适用） | 文件级改动需重签名 |
 | 汉化生肉 | 解包 → `rpycdec decompile` 拿到脚本 → 翻译 `.rpy` 的 `tl/` 目录 → 打包回 game/（或直接以 .rpy 散文件覆盖，Ren'Py 优先加载 .rpy） | 本 skill 的主场景，见 translation_workflow.md |
 | 只有 APK 的游戏 | `rpycdec extract-game` | 比解压 APK 再找 assets 手动抽省事得多 |

@@ -50,8 +50,8 @@ EXEMPLARS = (check_crash_risks.CHECKER, check_untranslated.CHECKER)
 # 写操作原语：检查器契约禁止出现。只扫 .py，md 文档除外。
 #
 # 范围是 check_*.py + lint_*.py，不是整个目录——translate/ 下还住着
-# fix_missing_tags / fix_translation_comments / patch_renpy_say /
-# sync_namebox_translation 这些写入类工具（它们该有自己的写入生命周期契约，
+# fix_translation_comments / patch_renpy_say / sync_namebox_translation
+# 这些写入类工具（它们该有自己的写入生命周期契约，
 # 见 base_checker docstring 第 3 条与 CHANGELOG 十五轮）。
 WRITE_PRIMITIVES = (
     "atomic_write_text",
@@ -371,8 +371,7 @@ class TestCheckersAreReadOnly(unittest.TestCase):
         —— 那是把工具藏起来，不是解决问题。开关名按各脚本实际约定（--apply 或
         --execute），这里只要求"存在一个显式写入开关"。
         """
-        writers = ("translate/fix_missing_tags.py",
-                   "translate/fix_translation_comments.py",
+        writers = ("translate/fix_translation_comments.py",
                    "translate/patch_renpy_say.py",
                    "translate/sync_namebox_translation.py")
         for rel in writers:
