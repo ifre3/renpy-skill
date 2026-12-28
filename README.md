@@ -11,6 +11,8 @@ Most of the work on a Ren'Py project isn't hard, it's fiddly. Over the course of
 
 This repository collects them behind one entry point, so the agent can work out which path applies, and knows when to stop and ask.
 
+The promise is routing, not reinvention. Built-in tools are kept to small, focused scripts for jobs that really need them; everything else is referenced or integrated — Ren'Py's own SDK and interpreter, decompilers, translation tools, MCP servers already connected in the host. If a tool is installed, call it directly; if a thin bridge is unavoidable, keep it thin; never copy, fork, bundle or silently download third-party code. Keeping the toolset deliberately small is part of the design: one entry point should stay cheap to maintain.
+
 ### Install (30 seconds)
 
 <details>
@@ -88,6 +90,8 @@ MIT
 Ren'Py 的麻烦不在于难，而在于碎。一个汉化项目跑下来要碰的东西太多了——tl 文件的引号奇偶、译文里混进变量导致一换语言就崩、字体缺字显示成方块、角色名忘了汉化、同一个人物在第三章叫露西第七章叫鲁茜、手上只有 rpa 却没有源码。这些社区里都有答案，只是散在老帖子和别人的踩坑记录里，还经常互相矛盾。
 
 这个仓库把它们收在一起：让 AI 自己判断该走哪条路，也知道什么时候该停下来问你。
+
+一站式不等于全都自己写。内置工具只保留「非它不可」的精要脚本；其余能力靠引用和集成——Ren'Py 官方 SDK 与自带解释器、反编译工具、翻译工具、宿主已连接的 MCP。装了就直接调，确需桥接才写薄封装，不复制、不 fork、不捆绑、不静默下载第三方源码。工具面刻意保持克制：一站式是「统一路由」的承诺，不是把所有东西重造一遍的承诺，这样入口才能长期维护得起。
 
 ### 安装（30 秒）
 
