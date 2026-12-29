@@ -31,7 +31,7 @@ sys.path.insert(
 )
 from backup import atomic_write_text  # type: ignore  # noqa: E402
 from generic_terms import candidate_bucket, is_generic_role  # type: ignore  # noqa: E402
-from lang_names import TLDirError, resolve_tl_dir  # type: ignore  # noqa: E402
+from lang_names import TLDirError, resolve_tl_context, resolve_tl_dir  # type: ignore  # noqa: E402
 from rpy_syntax import iter_translation_pairs  # type: ignore  # noqa: E402
 
 
@@ -212,7 +212,7 @@ def step4_discover_zh_variants(glossary, tl_dir, groups_path, prompt_path):
     """扫描译文，产出中文变体候选组 + 给 AI 的裁决提示词。
 
     输出 JSON（候选组 + 证据）与 markdown（提示词 + 内联证据），两者都落
-    ``<tl_dir>/.cache/``，跨会话可续。
+    ``<项目根>/.cache/``，跨会话可续。
     """
     name_map = load_glossary(glossary) if isinstance(glossary, str) else glossary
     files = collect_files(tl_dir)
@@ -665,22 +665,22 @@ Ren'Py 人名翻译统一脚本 — 中文变体两步：zh-discover → zh-appl
     parser.add_argument(
         "--groups",
         default=None,
-        help="zh-discover: 中文变体候选组 JSON（默认 <tl_dir>/.cache/name_zh_variants.json）",
+        help="zh-discover: 中文变体候选组 JSON（默认 <项目根>/.cache/name_zh_variants.json）",
     )
     parser.add_argument(
         "--verdicts",
         default=None,
-        help="zh-apply: AI 裁决 JSON（默认 <tl_dir>/.cache/name_zh_variants_verdicts.json）",
+        help="zh-apply: AI 裁决 JSON（默认 <项目根>/.cache/name_zh_variants_verdicts.json）",
     )
     parser.add_argument(
         "--prompt",
         default=None,
-        help="zh-discover: 裁决提示词输出路径（默认 <tl_dir>/.cache/name_zh_variants_prompt.md）",
+        help="zh-discover: 裁决提示词输出路径（默认 <项目根>/.cache/name_zh_variants_prompt.md）",
     )
     parser.add_argument(
         "--apply-out",
         default=None,
-        help="zh-apply: apply 批次 JSON 输出路径（默认 <tl_dir>/.cache/name_zh_variants_apply.json）",
+        help="zh-apply: apply 批次 JSON 输出路径（默认 <项目根>/.cache/name_zh_variants_apply.json）",
     )
     parser.add_argument(
         "--auto",
@@ -715,7 +715,13 @@ Ren'Py 人名翻译统一脚本 — 中文变体两步：zh-discover → zh-appl
         print(f"错误: 翻译目录不存在: {tl_dir}")
         sys.exit(1)
 
-    cache_dir = os.path.join(tl_dir, ".cache")
+    # 中间产物统一落项目根 .cache/（不进 game/，避免被 lint 扫与打包带出）
+    try:
+        project_root, _game_dir, _tl_dir, _lang = resolve_tl_context(tl_dir)
+    except TLDirError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        sys.exit(2)
+    cache_dir = os.path.join(str(project_root), ".cache")
     groups_path = (
         os.path.abspath(args.groups)
         if args.groups

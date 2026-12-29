@@ -21,7 +21,7 @@ python unify_name_translations.py -g glossary.json -t game/tl/schinese --step zh
 # AI 裁决存 .cache/name_zh_variants_verdicts.json 后：
 python unify_name_translations.py --step zh-apply -t game/tl/schinese           # 只放行 confirmed
 python unify_name_translations.py --step zh-apply -t game/tl/schinese --auto --min-confidence 0.9
-python ../translate/autotranslate.py apply game/tl/schinese --input game/tl/schinese/.cache/name_zh_variants_apply.json --overwrite
+python ../translate/autotranslate.py apply game/tl/schinese --input .cache/name_zh_variants_apply.json --overwrite
 ```
 
 中文变体边界：候选只取「长度 = 标准译名 ±1 且首字或末字对齐」的连续汉字片段，**零字符重叠的写法（露西→鲁茜）脚本捞不到**，只进 `unresolved`，由 AI 在裁决的 `suggestions` 里提出、脚本核对是否逐字出现在证据行后才收。AI 提议但不存在的写法会被驳回。回填不自己写文件，走 `autotranslate apply`（锚点三重匹配 + `.bak`）。

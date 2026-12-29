@@ -48,7 +48,7 @@ metadata:
 ## 通用纪律（安全 / 环境 / 工程维护）
 
 - **写入安全网**：自研写入类工具默认只读或试运行，`--apply` 才落盘，首次写入自动 `.bak` + 原子替换（备份失败即停止）；本仓库脚本一律不联网下载第三方源码执行。外部工具按其自身规则，先 dry-run 或在游戏副本上跑。
-- **过程文件归集**：过程产物落 `<游戏根>/.cache/<yyyymmdd>_<任务>/`（载荷临时文件用 `.renpy-skill-tmp/`），**不进 `game/`**（会被 lint 扫、打包进包）、不散游戏根；交付物才留游戏根。skill 目录不回收项目过程文件。
+- **过程文件归集**：过程产物落 `<游戏根>/.cache/<yyyymmdd>_<任务>/`（载荷临时文件用 `.renpy-skill-tmp/`），**不进 `game/`**（会被 lint 扫、打包进包）、不散游戏根；整目录/快照备份统一进 `<游戏根>/.cache/backups/<时间戳>_<对象>/`（不在游戏根建 `*_backup_*`）。点号前缀即约定、不设系统隐藏属性；交付/分发前删 `.cache/` 与 `game/**/*.bak` 即可。交付物才留游戏根。skill 目录不回收项目过程文件。
 - **SDK 边界**：仅 lint / 编译 / 打包需 SDK（自动检测顺序 `--sdk` → `$RENPY_SDK` → 向上查找 → `_KNOWN_SDK_PATHS`，只在 `sdk_common.py` 一处维护）。缺 SDK 时结构分析、tl 质检、字体、多语言、体检照常做；确需 SDK 时说明后让用户选「下载 SDK / 跳过该步」，**不静默自动下载、不静默跳过**。
 - **SDK 8.6 差异**：`--compile`（全局参数）会把无同名 `.rpy` 的 `.rpyc` 改名 `.bak`——rpyc-only 游戏别跑全局 compile（`cli.compile` 已默认拒绝，确需传 `keep_orphan_rpyc=True`）；**生成 tl 用目标引擎同版本 SDK**（摘要算法随版本变，跨版本重跑会让块变孤儿）；`test` 跑完即退（`--persist` 可留）。详见 [sdk_config.md](references/sdk_config.md)。
 - **游戏内测试**：testcase 由 AI 直接写进 `.rpy`（`run`/`click`/`advance until screen`/`assert eval`），用 `renpy.py 项目 test` 执行；加 `--savedir <临时目录>` 隔离存档，`--warp <label>` 直跳节点。所有分组目录保持 ASCII（macOS NFD 会打穿中文路径 import）。
