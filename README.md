@@ -1,5 +1,8 @@
 # renpy-skill
 
+[![version](https://img.shields.io/github/v/tag/ifre3/renpy-skill?label=version)](https://github.com/ifre3/renpy-skill/releases)
+[![skills.sh](https://img.shields.io/badge/skills.sh-renpy-blue)](https://skills.sh/ifre3/renpy-skill/renpy)
+
 A Ren'Py workbench for AI agents: localization, QA, builds, unpacking, walkthroughs — one entry point.
 给 AI Agent 用的 Ren'Py 视觉小说工作台：汉化、质检、打包、解包、攻略，一个入口走完。
 
@@ -14,6 +17,12 @@ This repository collects them behind one entry point, so the agent can work out 
 The promise is routing, not reinvention. Built-in tools are kept to small, focused scripts for jobs that really need them; everything else is referenced or integrated — Ren'Py's own SDK and interpreter, decompilers, translation tools, MCP servers already connected in the host. If a tool is installed, call it directly; if a thin bridge is unavoidable, keep it thin; never copy, fork, bundle or silently download third-party code. Keeping the toolset deliberately small is part of the design: one entry point should stay cheap to maintain.
 
 ### Install (30 seconds)
+
+```bash
+npx skills add ifre3/renpy-skill
+```
+
+Or copy the skill in by hand:
 
 <details>
 <summary><strong>Claude Code</strong></summary>
@@ -94,6 +103,12 @@ Ren'Py 的麻烦不在于难，而在于碎。一个汉化项目跑下来要碰�
 一站式不等于全都自己写。内置工具只保留「非它不可」的精要脚本；其余能力靠引用和集成——Ren'Py 官方 SDK 与自带解释器、反编译工具、翻译工具、宿主已连接的 MCP。装了就直接调，确需桥接才写薄封装，不复制、不 fork、不捆绑、不静默下载第三方源码。工具面刻意保持克制：一站式是「统一路由」的承诺，不是把所有东西重造一遍的承诺，这样入口才能长期维护得起。
 
 ### 安装（30 秒）
+
+```bash
+npx skills add ifre3/renpy-skill
+```
+
+或者手动拷贝：
 
 <details>
 <summary><strong>Claude Code</strong></summary>
